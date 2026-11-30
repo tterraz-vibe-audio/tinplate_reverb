@@ -54,6 +54,21 @@
  *     the impulse response == the value shown (measured at Smooth 0, Tail compensated), within
  *     10 %; the periodic ripple of the end of the tail (tools/ripple_measure.hpp) at most 0.7 times
  *     that of Smooth 0; Smooth moved while playing: no click.
+ * 22. Pre-delay B (the same as plate A: test 1): plate B alone, no modulation: 100 ms more, its
+ *     response starts 100 ms later and is then the same; the pre-delay of plate A does not move it
+ *     (to the bit); locked to the tempo, its own note value; Split 50: the start (plate A) == plate A
+ *     alone x cos 45; moved while playing: no click.
+ * 23. Drift: finite, not the sine, RT60 at 500 Hz measured == shown within 10 %; depth 0: drift ==
+ *     sine to the bit; switched while playing: no click.
+ * 24. Gate: open, the output of no gate to the bit; Hold + Fade after the input, exactly 0 (meter 0);
+ *     the next burst: the output of a fresh plugin (plates emptied); frozen: nothing emptied, the
+ *     tail back when the gate is off.
+ * 25. Shimmer: a 440 Hz tone gives 880 Hz (+12) or 220 Hz (-12) in the tail, >= 20 dB over no
+ *     shimmer; Tail 1.16, Damping 0, every share and interval: finite, the last second of 30 s under
+ *     -60 dBFS; moved while playing: no click; frozen: the tail keeps its level.
+ * 26. Simple mode: Split, Duck, Clear, Gate, Shimmer set but the mode simple: the output of those
+ *     off in the advanced mode, to the bit; switched while playing: no click; a factory preset that
+ *     uses them, loaded in the simple mode, switches to the advanced mode.
  */
 #include "src/DistrhoPluginInternal.hpp"
 #include "src/DistrhoPlugin.cpp"
@@ -84,6 +99,7 @@ struct Settings {
     float values[kParamCount];   // by parameter index; those of the presets are used
     float freeze = 0.0f;
     float bypass = 0.0f;
+    float advanced = 1.0f;
 };
 
 static Settings originalSettings(const float bw, const float tail, const float damp, const float blend)
@@ -120,6 +136,7 @@ static void process(const Settings& s, const double sr, const std::vector<float>
         p.setParameterValue(i, s.values[i]);
     p.setParameterValue(kParamFreeze, s.freeze);
     p.setParameterValue(kParamBypass, s.bypass);
+    p.setParameterValue(kParamAdvanced, s.advanced);
     TimePosition tp;
     tp.bbt.valid = gBpm > 0.0;
     tp.bbt.beatsPerMinute = gBpm;
@@ -1136,6 +1153,345 @@ int main()
         char buf[160];
         std::snprintf(buf, sizeof(buf), "smooth 0 -> 100 %%: largest step %.4f (steady %.4f)", moved, steady);
         check(finite && moved < 1.5f * steady, buf);
+    }
+
+    std::vector<float> cL, cR;
+    // largest step of the output between two samples (clicks)
+    const auto maxStepOf = [](const std::vector<float>& y, const size_t a, const size_t b) {
+        float m = 0.0f;
+        for (size_t i = a; i < b; ++i)
+            m = std::max(m, std::fabs(y[i] - y[i - 1]));
+        return m;
+    };
+    const auto allFinite = [](const std::vector<float>& a, const std::vector<float>& b) {
+        bool f = true;
+        for (size_t i = 0; i < a.size(); ++i)
+            f = f && std::isfinite(a[i]) && std::isfinite(b[i]);
+        return f;
+    };
+    std::vector<float> tone220(static_cast<size_t>(2.0 * sr));
+    for (size_t i = 0; i < tone220.size(); ++i)
+        tone220[i] = 0.3f * static_cast<float>(std::sin(2.0 * M_PI * 220.0 * i / sr));
+
+    // 22. pre-delay of plate B ------------------------------------------------------------------
+    std::printf("22. pre-delay B\n");
+    {
+        const auto onset = [](const std::vector<float>& x) {
+            for (size_t i = 0; i < x.size(); ++i)
+                if (std::fabs(x[i]) > 1e-9f)
+                    return i;
+            return x.size();
+        };
+        std::vector<float> imp2(static_cast<size_t>(3.0 * sr), 0.0f);
+        imp2[0] = 1.0f;
+        Settings s = originalSettings(0.8f, 0.6f, 0.4f, 1.0f);
+        s.values[kParamModDepth] = 0.0f;   // no modulation: the responses are shifted copies
+        s.values[kParamSplit] = 100.0f;    // plate B only
+        s.values[kParamPredelay] = 20.0f;
+        s.values[kParamPredelay2] = 20.0f;
+        process(s, sr, imp2, imp2, rL, rR);
+        s.values[kParamPredelay2] = 120.0f;
+        process(s, sr, imp2, imp2, oL, oR);
+        const size_t d = static_cast<size_t>(std::lround(0.1 * sr));
+        double gap = 0.0;
+        for (size_t i = d; i < imp2.size(); ++i)
+            gap = std::max(gap, std::max<double>(std::fabs(oL[i] - rL[i - d]), std::fabs(oR[i] - rR[i - d])));
+        char buf[200];
+        std::snprintf(buf, sizeof(buf), "plate B, pre-delay B 120 ms: response from sample %zu, %zu at 20 ms (%zu later), "
+                      "then the same (gap %.1e)", onset(oL), onset(rL), d, gap);
+        check(onset(oL) == onset(rL) + d && gap < 1e-6, buf);
+
+        // independent: the pre-delay of plate A does not move plate B
+        s.values[kParamPredelay2] = 20.0f;
+        s.values[kParamPredelay] = 200.0f;
+        process(s, sr, imp2, imp2, oL, oR);
+        bool same = true;
+        for (size_t i = 0; i < imp2.size(); ++i)
+            same = same && oL[i] == rL[i] && oR[i] == rR[i];
+        check(same, "plate B only: pre-delay A 20 -> 200 ms, the output unchanged (to the bit)");
+
+        // locked to the tempo: its own note value (1/8 at 120 BPM: 250 ms)
+        s.values[kParamPredelay] = 0.0f;
+        s.values[kParamPredelay2] = 0.0f;
+        s.values[kParamSync] = 1.0f;
+        s.values[kParamNote] = 0.0f;
+        s.values[kParamNote2] = 9.0f;   // 1/8
+        process(s, sr, imp2, imp2, oL, oR);
+        s.values[kParamSync] = 0.0f;
+        process(s, sr, imp2, imp2, cL, cR);
+        const size_t q = static_cast<size_t>(std::lround(0.25 * sr));
+        std::snprintf(buf, sizeof(buf), "sync, note B 1/8 at 120 BPM: response %zu samples after the one at 0 ms (%zu)",
+                      onset(oL) - onset(cL), q);
+        check(onset(oL) == onset(cL) + q, buf);
+
+        // split 50: the start == plate A alone x cos 45
+        s = originalSettings(0.8f, 0.6f, 0.4f, 1.0f);
+        s.values[kParamModDepth] = 0.0f;
+        s.values[kParamSplit] = 50.0f;
+        s.values[kParamSize2] = 100.0f;
+        s.values[kParamPredelay] = 20.0f;
+        s.values[kParamPredelay2] = 120.0f;
+        process(s, sr, imp2, imp2, oL, oR);
+        Settings a = s;
+        a.values[kParamSplit] = 0.0f;
+        process(a, sr, imp2, imp2, cL, cR);
+        const float ca = static_cast<float>(std::cos(0.25 * M_PI));
+        double g2 = 0.0;
+        for (size_t i = 0; i < d; ++i)
+            g2 = std::max(g2, static_cast<double>(std::fabs(oL[i] - ca * cL[i])));
+        std::snprintf(buf, sizeof(buf), "split 50, pre-delays 20 and 120 ms: the start == plate A alone x cos 45 up to %zu samples", d);
+        check(g2 < 1e-6 * peakOf(cL), buf);
+
+        // pre-delay B moved while playing
+        s = originalSettings(0.8f, 0.6f, 0.4f, 1.0f);
+        s.values[kParamSplit] = 100.0f;
+        const size_t at = static_cast<size_t>(1.0 * sr);
+        process(s, sr, tone220, tone220, rL, rR);
+        process(s, sr, tone220, tone220, oL, oR, { { at, kParamPredelay2, 230.0f } });
+        const float steady = maxStepOf(rL, at, at + static_cast<size_t>(0.3 * sr));
+        const float moved = maxStepOf(oL, at, at + static_cast<size_t>(0.3 * sr));
+        std::snprintf(buf, sizeof(buf), "pre-delay B 0 -> 230 ms while playing: largest step %.4f (steady %.4f)", moved, steady);
+        check(moved < 1.5f * steady, buf);
+    }
+
+    // 23. drift -------------------------------------------------------------------------------
+    std::printf("23. drift\n");
+    {
+        Settings s = originalSettings(1.0f, 0.6f, 0.4f, 1.0f);
+        std::vector<float> imp2(static_cast<size_t>(12.0 * sr), 0.0f);
+        imp2[0] = 1.0f;
+        s.values[kParamModShape] = 1.0f;
+        process(s, sr, imp2, imp2, oL, oR);
+        const double measured = measureRt60(oL, oR, 500.0, sr);
+        const double shown = TinplateRt60::seconds(0.6f, 0.4f, 1.0f, 500.0, sr);
+        s.values[kParamModShape] = 0.0f;
+        process(s, sr, imp2, imp2, rL, rR);
+        bool differ = false;
+        for (size_t i = 0; i < oL.size(); ++i)
+            differ = differ || oL[i] != rL[i];
+        char buf[200];
+        std::snprintf(buf, sizeof(buf), "drift: finite, not the sine, RT60 measured %.2f s, shown %.2f s", measured, shown);
+        check(allFinite(oL, oR) && differ && measured > 0.0 && std::fabs(shown / measured - 1.0) < 0.10, buf);
+
+        // depth 0: the shape plays no part
+        s.values[kParamModDepth] = 0.0f;
+        process(s, sr, imp2, imp2, rL, rR);
+        s.values[kParamModShape] = 1.0f;
+        process(s, sr, imp2, imp2, oL, oR);
+        bool same = true;
+        for (size_t i = 0; i < oL.size(); ++i)
+            same = same && oL[i] == rL[i] && oR[i] == rR[i];
+        check(same, "depth 0: drift == sine, to the bit");
+
+        // switched while playing
+        s = originalSettings(0.8f, 0.6f, 0.4f, 1.0f);
+        s.values[kParamModDepth] = 200.0f;
+        const size_t at = static_cast<size_t>(1.0 * sr);
+        process(s, sr, tone220, tone220, rL, rR);
+        process(s, sr, tone220, tone220, oL, oR, { { at, kParamModShape, 1.0f } });
+        const float steady = maxStepOf(rL, at, at + static_cast<size_t>(0.5 * sr));
+        const float moved = maxStepOf(oL, at, at + static_cast<size_t>(0.5 * sr));
+        std::snprintf(buf, sizeof(buf), "sine -> drift while playing (depth 200 %%): largest step %.4f (steady %.4f)", moved, steady);
+        check(moved < 1.5f * steady, buf);
+    }
+
+    // 24. gate --------------------------------------------------------------------------------
+    std::printf("24. gate\n");
+    {
+        std::mt19937 rng(11);
+        std::uniform_real_distribution<float> u(-0.5f, 0.5f);
+        const size_t B2 = static_cast<size_t>(1.5 * sr), n = static_cast<size_t>(3.0 * sr);
+        std::vector<float> x(n, 0.0f);
+        for (size_t i = 0; i < static_cast<size_t>(0.3 * sr); ++i)
+            x[i] = u(rng);
+        for (size_t i = B2; i < B2 + static_cast<size_t>(0.3 * sr); ++i)
+            x[i] = u(rng);
+        Settings s = originalSettings(0.8f, 0.8f, 0.3f, 1.0f);
+        s.values[kParamModDepth] = 0.0f;   // the plates restart when emptied: no phase of modulation
+        process(s, sr, x, x, rL, rR);
+        s.values[kParamGate] = 1.0f;
+        s.values[kParamGateThreshold] = -40.0f;
+        s.values[kParamHold] = 200.0f;
+        s.values[kParamGateFade] = 50.0f;
+        float outs[kParamCount] = {};
+        const std::vector<float> first(x.begin(), x.begin() + static_cast<long>(1.0 * sr));
+        process(s, sr, first, first, oL, oR, {}, outs);
+        const size_t open = static_cast<size_t>((0.3 + 0.2) * sr) - 2, closed = static_cast<size_t>((0.3 + 0.2 + 0.05) * sr) + 2;
+        bool same = true;
+        for (size_t i = 0; i < open; ++i)
+            same = same && oL[i] == rL[i] && oR[i] == rR[i];
+        const float after = std::max(peakOf(oL, closed, first.size()), peakOf(oR, closed, first.size()));
+        char buf[200];
+        std::snprintf(buf, sizeof(buf), "open: output to the bit without gate; Hold + Fade later: %.1e (without %.2e); meter %.0f",
+                      after, peakOf(rL, closed, first.size()), outs[kParamMeterGate]);
+        check(same && after == 0.0f && peakOf(rL, closed, first.size()) > 1e-3f && outs[kParamMeterGate] == 0.0f, buf);
+
+        // the plates emptied: at the next burst, the output of a fresh plugin
+        process(s, sr, x, x, oL, oR);
+        const std::vector<float> second(x.begin() + static_cast<long>(B2), x.end());
+        process(s, sr, second, second, cL, cR);
+        double gap = 0.0;
+        for (size_t i = B2 + static_cast<size_t>(0.003 * sr); i < n; ++i)
+            gap = std::max(gap, std::max<double>(std::fabs(oL[i] - cL[i - B2]), std::fabs(oR[i] - cR[i - B2])));
+        std::snprintf(buf, sizeof(buf), "next burst: gap to a fresh plugin %.1e of %.2f", gap, peakOf(cL));
+        check(gap < 1e-5 * peakOf(cL), buf);
+
+        // frozen: not emptied, the tail comes back when the gate is off
+        Settings f = s;
+        f.values[kParamModDepth] = 100.0f;
+        const size_t m = static_cast<size_t>(4.0 * sr);
+        std::vector<float> y(m, 0.0f);
+        for (size_t i = 0; i < static_cast<size_t>(0.3 * sr); ++i)
+            y[i] = u(rng);
+        process(f, sr, y, y, oL, oR, { { static_cast<size_t>(0.35 * sr), kParamFreeze, 1.0f },
+                                       { static_cast<size_t>(2.0 * sr), kParamGate, 0.0f } });
+        const double shut = rms(oL, static_cast<size_t>(1.0 * sr), static_cast<size_t>(1.9 * sr));
+        const double back = rms(oL, static_cast<size_t>(2.5 * sr), static_cast<size_t>(3.5 * sr));
+        std::snprintf(buf, sizeof(buf), "frozen: gate closed %.1e, gate off again %.1f dBFS", shut, db(back));
+        check(shut == 0.0 && db(back) > -40.0, buf);
+    }
+
+    // 25. shimmer -----------------------------------------------------------------------------
+    std::printf("25. shimmer\n");
+    {
+        // energy of a band around f over [a, b) (Goertzel on L)
+        const auto bandDb = [&](const std::vector<float>& y, const double f, const size_t a, const size_t b) {
+            double e = 0.0;
+            for (const double g : { f * 0.97, f, f * 1.03 })
+            {
+                const double w = 2.0 * M_PI * g / sr, c = 2.0 * std::cos(w);
+                double s1 = 0.0, s2 = 0.0;
+                for (size_t i = a; i < b; ++i)
+                {
+                    const double s0 = y[i] + c * s1 - s2;
+                    s2 = s1;
+                    s1 = s0;
+                }
+                e += s1 * s1 + s2 * s2 - c * s1 * s2;
+            }
+            return 10.0 * std::log10(e / (b - a) + 1e-30);
+        };
+        const size_t n = static_cast<size_t>(4.0 * sr);
+        std::vector<float> x(n, 0.0f);
+        for (size_t i = 0; i < static_cast<size_t>(0.3 * sr); ++i)
+            x[i] = 0.5f * static_cast<float>(std::sin(2.0 * M_PI * 440.0 * i / sr));
+        Settings s = originalSettings(1.0f, 0.8f, 0.2f, 1.0f);
+        const size_t a = static_cast<size_t>(1.0 * sr), b = static_cast<size_t>(3.0 * sr);
+        process(s, sr, x, x, rL, rR);
+        const int intervals[2] = { 3, 0 };   // +12, -12
+        for (const int k : intervals)
+        {
+            const double f = 440.0 * TinplateShimmer::ratio(static_cast<float>(k));
+            s.values[kParamShimmer] = 50.0f;
+            s.values[kParamInterval] = static_cast<float>(k);
+            process(s, sr, x, x, oL, oR);
+            const double without = bandDb(rL, f, a, b), with = bandDb(oL, f, a, b);
+            char buf[200];
+            std::snprintf(buf, sizeof(buf), "440 Hz, shimmer 50 %% %s: %.0f Hz in the tail %+.1f dB (without %+.1f dB)",
+                          TinplateShimmer::kNames[k], f, with, without);
+            check(allFinite(oL, oR) && with > without + 20.0, buf);
+        }
+
+        // stable at the extremes: longest tail, no damping, full band
+        std::vector<float> imp2(static_cast<size_t>(30.0 * sr), 0.0f);
+        for (size_t i = 0; i < static_cast<size_t>(0.3 * sr); ++i)
+            imp2[i] = 0.9f * static_cast<float>(std::sin(2.0 * M_PI * 125.0 * i / sr));
+        bool stable = true;
+        double worst = -300.0;
+        for (const float share : { 25.0f, 50.0f, 100.0f })
+            for (int k = 0; k < TinplateShimmer::kCount; ++k)
+            {
+                Settings e = originalSettings(1.0f, 1.16f, 0.0f, 1.0f);
+                e.values[kParamShimmer] = share;
+                e.values[kParamInterval] = static_cast<float>(k);
+                process(e, sr, imp2, imp2, oL, oR);
+                const double end = db(rms(oL, imp2.size() - static_cast<size_t>(sr), imp2.size()));
+                worst = std::max(worst, end);
+                stable = stable && allFinite(oL, oR) && peakOf(oL) < 4.0f && end < -60.0;
+            }
+        char buf[200];
+        std::snprintf(buf, sizeof(buf), "tail 1.16, damping 0, all shares and intervals: finite, last second at most %.0f dBFS", worst);
+        check(stable, buf);
+
+        // moved while playing; frozen: the tail keeps its level
+        s = originalSettings(0.8f, 0.6f, 0.4f, 1.0f);
+        const size_t at = static_cast<size_t>(1.0 * sr);
+        process(s, sr, tone220, tone220, rL, rR);
+        process(s, sr, tone220, tone220, oL, oR, { { at, kParamShimmer, 100.0f } });
+        const float steady = maxStepOf(rL, at, at + static_cast<size_t>(0.3 * sr));
+        const float moved = maxStepOf(oL, at, at + static_cast<size_t>(0.3 * sr));
+        std::snprintf(buf, sizeof(buf), "shimmer 0 -> 100 %% while playing: largest step %.4f (steady %.4f)", moved, steady);
+        check(moved < 1.5f * steady, buf);
+
+        const size_t m = static_cast<size_t>(8.0 * sr), on = static_cast<size_t>(0.5 * sr);
+        std::vector<float> y(m, 0.0f);
+        std::mt19937 rng(5);
+        std::uniform_real_distribution<float> u(-0.5f, 0.5f);
+        for (size_t i = 0; i < on; ++i)
+            y[i] = u(rng);
+        s = originalSettings(0.8f, 0.5f, 0.4f, 1.0f);
+        s.values[kParamShimmer] = 60.0f;
+        process(s, sr, y, y, oL, oR, { { on, kParamFreeze, 1.0f } });
+        const double first = rms(oL, on + static_cast<size_t>(1.0 * sr), on + static_cast<size_t>(2.0 * sr));
+        const double last = rms(oL, m - static_cast<size_t>(sr), m);
+        std::snprintf(buf, sizeof(buf), "shimmer 60 %%, frozen: level after 6 s %+.2f dB", db(last / first));
+        check(std::fabs(db(last / first)) < 1.5, buf);
+    }
+
+    // 26. simple mode ---------------------------------------------------------------------------
+    std::printf("26. simple mode\n");
+    {
+        testSignal(sr, 4.0, L, R);
+        Settings off = originalSettings(0.8f, 0.6f, 0.4f, 0.3f);
+        process(off, sr, L, R, rL, rR);
+        Settings s = off;
+        s.values[kParamSplit] = 50.0f;
+        s.values[kParamPredelay2] = 100.0f;
+        s.values[kParamDuck] = 12.0f;
+        s.values[kParamClear] = 1.0f;
+        s.values[kParamGate] = 1.0f;
+        s.values[kParamShimmer] = 50.0f;
+        s.advanced = 0.0f;
+        process(s, sr, L, R, oL, oR);
+        bool same = true;
+        for (size_t i = 0; i < L.size(); ++i)
+            same = same && oL[i] == rL[i] && oR[i] == rR[i];
+        check(same, "simple: plate B, ducking, clear, gate, shimmer set but off: output of them off, to the bit");
+
+        // switched while playing (the reverb alone)
+        s = originalSettings(0.8f, 0.6f, 0.4f, 1.0f);
+        s.values[kParamSplit] = 50.0f;
+        s.values[kParamShimmer] = 50.0f;
+        s.values[kParamDuck] = 6.0f;
+        s.values[kParamThreshold] = -60.0f;
+        const size_t at = static_cast<size_t>(1.0 * sr);
+        process(s, sr, tone220, tone220, rL, rR);
+        process(s, sr, tone220, tone220, oL, oR, { { at, kParamAdvanced, 0.0f } });
+        Settings simple = s;
+        simple.advanced = 0.0f;
+        process(simple, sr, tone220, tone220, cL, cR);
+        // steady: the larger of the two modes (the ducking gone, the level rises 6 dB)
+        const float steady = std::max(maxStepOf(rL, at, at + static_cast<size_t>(0.3 * sr)),
+                                      maxStepOf(cL, at, at + static_cast<size_t>(0.3 * sr)));
+        const float moved = maxStepOf(oL, at, at + static_cast<size_t>(0.3 * sr));
+        char buf[160];
+        std::snprintf(buf, sizeof(buf), "advanced -> simple while playing: largest step %.4f (steady %.4f)", moved, steady);
+        check(moved < 1.5f * steady, buf);
+
+        // a preset with plate B loaded in the simple mode
+        d_nextSampleRate = sr;
+        PluginExporter p(nullptr, nullptr, nullptr, nullptr);
+        p.setParameterValue(kParamAdvanced, 0.0f);
+        int twoPlates = -1;
+        for (int i = 0; i < kTinplatePresetCount; ++i)
+            if (std::strcmp(kTinplatePresets[i].name, "Two plates") == 0)
+                twoPlates = i;
+        p.loadProgram(static_cast<uint32_t>(twoPlates));
+        const float afterTwo = p.getParameterValue(kParamAdvanced);
+        p.setParameterValue(kParamAdvanced, 0.0f);
+        p.loadProgram(1);   // Original (CAPS): nothing advanced
+        check(afterTwo == 1.0f && p.getParameterValue(kParamAdvanced) == 0.0f,
+              "preset Two plates loaded in the simple mode: advanced; Original (CAPS): stays simple");
     }
 
     std::printf("%s\n", gFailures == 0 ? "all DSP tests passed" : "DSP TESTS FAILED");

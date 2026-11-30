@@ -52,8 +52,20 @@ enum TinplateParam {
     kParamSize2,          // plate B: size, %
     kParamSmooth,         // smoothness of the tail, % (0: the original): lower coefficients of the
                           // allpasses of the tank, short allpasses added, tail compensated (both plates)
+    kParamPredelay2,      // plate B: its own pre-delay, ms (the same as plate A: plate B fed as plate A)
+    kParamNote2,          // plate B: its pre-delay when locked to the tempo (Sync), index into TinplateNote
+    kParamModShape,       // shape of the modulation: 0 sine (the original), 1 drift (smoothed random)
+    kParamGate,           // gate of the reverb (0/1): the reverb is cut Hold ms after the input fell
+                          // under the gate threshold, then the plates are emptied
+    kParamGateThreshold,  // gate: input peak that opens it, dBFS
+    kParamHold,           // gate: time it stays open after the input fell under the threshold, ms
+    kParamGateFade,       // gate: fade out of the reverb when it closes, ms
+    kParamShimmer,        // shimmer: share of the reverb, transposed, fed back into the plates, % (0 = off)
+    kParamInterval,       // shimmer: transposition, index into TinplateShimmer (0..5)
     kParamFreeze,         // infinite tail: input of the tank closed, no loss in the tank (0/1)
     kParamBypass,         // host bypass
+    kParamAdvanced,       // mode of the interface (hidden, not automatable): 1 advanced, 0 simple; simple:
+                          // plate B, ducking, clear, gate and shimmer off in the DSP (their settings kept)
     // outputs
     kParamMeterIn,        // input peak, dBFS
     kParamMeterWet,       // wet (reverb) peak, dBFS
@@ -64,6 +76,7 @@ enum TinplateParam {
     kParamHistWet,        // history: reverb peak (after the ducking) over the last ~30 ms, linear
     kParamHistCut,        // history: largest cut of the ducking over the last ~30 ms, dB
     kParamHistClears,     // history: count of the clearings, modulo 1000
+    kParamMeterGate,      // gate: gain of the gate, 0 (closed) to 1 (open)
     kParamCount
 };
 
@@ -107,8 +120,18 @@ static const TinplateRange kTinplateRanges[kParamCount] = {
     {   0.0f,    1.0f,  0.75f },    // plate B: damping
     {  50.0f,  200.0f, 150.0f },    // plate B: size, % (larger than plate A by default)
     {   0.0f,  100.0f,   0.0f },    // smooth, % (0 = the original)
+    {   0.0f,  250.0f,   0.0f },    // plate B: pre-delay, ms
+    {   0.0f,   12.0f,   6.0f },    // plate B: pre-delay note (1/16)
+    {   0.0f,    1.0f,   0.0f },    // modulation shape (0 sine, 1 drift)
+    {   0.0f,    1.0f,   0.0f },    // gate
+    { -60.0f,    0.0f, -30.0f },    // gate threshold, dBFS
+    {  10.0f, 2000.0f, 250.0f },    // hold, ms
+    {   5.0f, 1000.0f,  60.0f },    // gate fade, ms
+    {   0.0f,  100.0f,   0.0f },    // shimmer, % (0 = off)
+    {   0.0f,    5.0f,   3.0f },    // shimmer interval (+12)
     {   0.0f,    1.0f,   0.0f },    // freeze
     {   0.0f,    1.0f,   0.0f },    // bypass
+    {   0.0f,    1.0f,   1.0f },    // advanced mode (default: advanced, as the projects of 1.4.0 sound)
     { -60.0f,    6.0f, -60.0f },    // meter in
     { -60.0f,    6.0f, -60.0f },    // meter wet
     { -60.0f,    6.0f, -60.0f },    // meter out
@@ -118,6 +141,7 @@ static const TinplateRange kTinplateRanges[kParamCount] = {
     {   0.0f,    2.0f,   0.0f },    // history wet
     {   0.0f,   30.0f,   0.0f },    // history cut, dB
     {   0.0f, 1000.0f,   0.0f },    // history clearings
+    {   0.0f,    1.0f,   1.0f },    // meter gate
 };
 
 static const float kLowCutOff = 20.0f;   // low cut at its minimum: no filter
@@ -127,7 +151,7 @@ static const float kMonoBassOff = 20.0f;   // mono bass at its minimum: no filte
 static const float kPredelayMaxMs = 2000.0f;   // longest pre-delay, locked to the tempo (1/4 at 30 BPM)
 
 // ------------------------------------------------------------------------------------------------
-// Factory presets: values of the parameters kParamBandwidth .. kParamSmooth (freeze and bypass
+// Factory presets: values of the parameters kParamBandwidth .. kParamInterval (freeze and bypass
 // excluded).
 
 static const int kPresetParamCount = kParamFreeze;
@@ -142,58 +166,87 @@ static const TinplatePreset kTinplatePresets[] = {
     //                      duck  thresh  att  rel  clear  floor  trigger  fade  window
     //                      stereo  monobass  sync  note
     //                      split  bandwB  tailB  dampB  sizeB (plate B: plate A with a size x 1.5, split 0)  smooth
+    //                      predelayB  noteB  shape  gate  gthresh  hold  gfade  shimmer  interval
     { "Default",          { 0.80f, 0.55f, 0.40f, 100.0f, 100.0f, 1.2f, -16.0f, -1.5f, 0.0f, 0.30f, 12.0f, 60.0f, 20000.0f,
                             100.0f, 0.0f, 0.0f, -30.0f, 10.0f, 300.0f, 0.0f, -50.0f, -20.0f, 60.0f, 20.0f,
                             0.0f, 20.0f, 0.0f, 6.0f,
-                            0.0f, 0.80f, 0.55f, 0.40f, 150.0f, 0.0f } },
+                            0.0f, 0.80f, 0.55f, 0.40f, 150.0f, 0.0f,
+                            12.0f, 6.0f, 0.0f, 0.0f, -30.0f, 250.0f, 60.0f, 0.0f, 3.0f } },
     { "Original (CAPS)",  { 0.50f, 0.50f, 0.75f, 100.0f, 100.0f, 1.2f, -18.4f, -1.1f, 0.0f, 0.25f, 0.0f, 20.0f, 20000.0f,
                             100.0f, 0.0f, 0.0f, -30.0f, 10.0f, 300.0f, 0.0f, -50.0f, -20.0f, 60.0f, 20.0f,
                             0.0f, 20.0f, 0.0f, 6.0f,
-                            0.0f, 0.50f, 0.50f, 0.75f, 150.0f, 0.0f } },
+                            0.0f, 0.50f, 0.50f, 0.75f, 150.0f, 0.0f,
+                            0.0f, 6.0f, 0.0f, 0.0f, -30.0f, 250.0f, 60.0f, 0.0f, 3.0f } },
     { "Vocal plate",      { 0.85f, 0.45f, 0.45f, 100.0f, 100.0f, 1.2f, -18.4f, -1.1f, 0.0f, 0.25f, 35.0f, 150.0f, 20000.0f,
                             110.0f, 0.0f, 0.0f, -30.0f, 10.0f, 300.0f, 0.0f, -50.0f, -20.0f, 60.0f, 20.0f,
                             0.0f, 20.0f, 0.0f, 6.0f,
-                            0.0f, 0.85f, 0.45f, 0.45f, 150.0f, 0.0f } },
+                            0.0f, 0.85f, 0.45f, 0.45f, 150.0f, 0.0f,
+                            35.0f, 6.0f, 0.0f, 0.0f, -30.0f, 250.0f, 60.0f, 0.0f, 3.0f } },
     { "Drum plate",       { 0.90f, 0.30f, 0.30f, 100.0f, 100.0f, 1.2f, -20.1f, -0.9f, 0.0f, 0.22f, 5.0f, 200.0f, 20000.0f,
                             120.0f, 0.0f, 0.0f, -30.0f, 10.0f, 300.0f, 0.0f, -50.0f, -20.0f, 60.0f, 20.0f,
                             0.0f, 20.0f, 0.0f, 6.0f,
-                            0.0f, 0.90f, 0.30f, 0.30f, 150.0f, 0.0f } },
+                            0.0f, 0.90f, 0.30f, 0.30f, 150.0f, 0.0f,
+                            5.0f, 6.0f, 0.0f, 0.0f, -30.0f, 250.0f, 60.0f, 0.0f, 3.0f } },
     { "Ambience",         { 0.70f, 0.15f, 0.50f, 100.0f, 100.0f, 1.2f, -21.4f, -0.8f, 0.0f, 0.20f, 0.0f, 100.0f, 20000.0f,
                             130.0f, 0.0f, 0.0f, -30.0f, 10.0f, 300.0f, 0.0f, -50.0f, -20.0f, 60.0f, 20.0f,
                             0.0f, 20.0f, 0.0f, 6.0f,
-                            0.0f, 0.70f, 0.15f, 0.50f, 150.0f, 0.0f } },
+                            0.0f, 0.70f, 0.15f, 0.50f, 150.0f, 0.0f,
+                            0.0f, 6.0f, 0.0f, 0.0f, -30.0f, 250.0f, 60.0f, 0.0f, 3.0f } },
     { "Dark and long",    { 0.55f, 0.85f, 0.75f, 100.0f, 100.0f, 1.2f, -14.0f, -1.9f, 0.0f, 0.35f, 20.0f, 60.0f, 20000.0f,
                             100.0f, 0.0f, 0.0f, -30.0f, 10.0f, 300.0f, 0.0f, -50.0f, -20.0f, 60.0f, 20.0f,
                             0.0f, 20.0f, 0.0f, 6.0f,
-                            0.0f, 0.55f, 0.85f, 0.75f, 150.0f, 0.0f } },
+                            0.0f, 0.55f, 0.85f, 0.75f, 150.0f, 50.0f,
+                            20.0f, 6.0f, 0.0f, 0.0f, -30.0f, 250.0f, 60.0f, 0.0f, 3.0f } },
     { "Bright and wide",  { 1.00f, 0.70f, 0.10f, 100.0f, 100.0f, 1.2f, -16.0f, -1.5f, 0.0f, 0.30f, 15.0f, 120.0f, 20000.0f,
                             150.0f, 0.0f, 0.0f, -30.0f, 10.0f, 300.0f, 0.0f, -50.0f, -20.0f, 60.0f, 20.0f,
                             0.0f, 20.0f, 0.0f, 6.0f,
-                            0.0f, 1.00f, 0.70f, 0.10f, 150.0f, 0.0f } },
+                            0.0f, 1.00f, 0.70f, 0.10f, 150.0f, 50.0f,
+                            15.0f, 6.0f, 0.0f, 0.0f, -30.0f, 250.0f, 60.0f, 0.0f, 3.0f } },
     { "Send (100 % wet)", { 0.80f, 0.60f, 0.40f, 100.0f, 100.0f, 1.2f, 0.0f, -60.0f, 0.0f, 1.00f, 20.0f, 100.0f, 20000.0f,
                             100.0f, 0.0f, 0.0f, -30.0f, 10.0f, 300.0f, 0.0f, -50.0f, -20.0f, 60.0f, 20.0f,
                             0.0f, 20.0f, 0.0f, 6.0f,
-                            0.0f, 0.80f, 0.60f, 0.40f, 150.0f, 0.0f } },
+                            0.0f, 0.80f, 0.60f, 0.40f, 150.0f, 0.0f,
+                            20.0f, 6.0f, 0.0f, 0.0f, -30.0f, 250.0f, 60.0f, 0.0f, 3.0f } },
     { "Ducked vocal",     { 0.85f, 0.65f, 0.45f, 100.0f, 100.0f, 1.2f, -14.0f, -1.9f, 0.0f, 0.35f, 25.0f, 150.0f, 20000.0f,
                             110.0f, 0.0f, 12.0f, -30.0f, 10.0f, 400.0f, 0.0f, -50.0f, -20.0f, 60.0f, 20.0f,
                             0.0f, 20.0f, 0.0f, 6.0f,
-                            0.0f, 0.85f, 0.65f, 0.45f, 150.0f, 0.0f } },
+                            0.0f, 0.85f, 0.65f, 0.45f, 150.0f, 50.0f,
+                            25.0f, 6.0f, 0.0f, 0.0f, -30.0f, 250.0f, 60.0f, 0.0f, 3.0f } },
     { "Piano (clear)",    { 0.80f, 0.70f, 0.45f, 120.0f, 100.0f, 1.2f, -16.0f, -1.5f, 1.0f, 0.30f, 15.0f, 80.0f, 20000.0f,
                             120.0f, 0.0f, 0.0f, -30.0f, 10.0f, 300.0f, 1.0f, -50.0f, -20.0f, 120.0f, 40.0f,
                             1.0f, 20.0f, 0.0f, 6.0f,
-                            0.0f, 0.80f, 0.70f, 0.45f, 180.0f, 0.0f } },
+                            0.0f, 0.80f, 0.70f, 0.45f, 180.0f, 50.0f,
+                            15.0f, 6.0f, 0.0f, 0.0f, -30.0f, 250.0f, 60.0f, 0.0f, 3.0f } },
     { "Snare (clear)",    { 0.95f, 0.50f, 0.25f, 90.0f, 100.0f, 1.2f, -18.4f, -1.1f, 1.0f, 0.25f, 0.0f, 200.0f, 12000.0f,
                             130.0f, 0.0f, 0.0f, -30.0f, 10.0f, 300.0f, 1.0f, -45.0f, -15.0f, 40.0f, 10.0f,
                             0.0f, 20.0f, 1.0f, 3.0f,
-                            0.0f, 0.95f, 0.50f, 0.25f, 135.0f, 0.0f } },
+                            0.0f, 0.95f, 0.50f, 0.25f, 135.0f, 0.0f,
+                            0.0f, 3.0f, 0.0f, 0.0f, -30.0f, 250.0f, 60.0f, 0.0f, 3.0f } },
     { "Guitar (stereo)",  { 0.80f, 0.60f, 0.40f, 110.0f, 120.0f, 0.8f, -16.9f, -1.3f, 1.0f, 0.28f, 20.0f, 120.0f, 20000.0f,
                             140.0f, 0.0f, 0.0f, -30.0f, 10.0f, 300.0f, 0.0f, -50.0f, -20.0f, 60.0f, 20.0f,
                             1.0f, 150.0f, 0.0f, 6.0f,
-                            0.0f, 0.80f, 0.60f, 0.40f, 165.0f, 0.0f } },
+                            0.0f, 0.80f, 0.60f, 0.40f, 165.0f, 0.0f,
+                            20.0f, 6.0f, 0.0f, 0.0f, -30.0f, 250.0f, 60.0f, 0.0f, 3.0f } },
     { "Two plates",       { 0.90f, 0.35f, 0.25f, 70.0f, 100.0f, 1.2f, -16.0f, -1.5f, 0.0f, 0.30f, 15.0f, 100.0f, 20000.0f,
                             120.0f, 0.0f, 0.0f, -30.0f, 10.0f, 300.0f, 0.0f, -50.0f, -20.0f, 60.0f, 20.0f,
                             0.0f, 20.0f, 0.0f, 6.0f,
-                            50.0f, 0.60f, 0.75f, 0.65f, 170.0f, 0.0f } },
+                            50.0f, 0.60f, 0.75f, 0.65f, 170.0f, 0.0f,
+                            15.0f, 6.0f, 0.0f, 0.0f, -30.0f, 250.0f, 60.0f, 0.0f, 3.0f } },
+    { "Gated snare",      { 0.95f, 0.75f, 0.25f, 90.0f, 100.0f, 1.2f, -14.0f, -1.9f, 0.0f, 0.35f, 0.0f, 200.0f, 12000.0f,
+                            130.0f, 0.0f, 0.0f, -30.0f, 10.0f, 300.0f, 0.0f, -50.0f, -20.0f, 60.0f, 20.0f,
+                            0.0f, 20.0f, 0.0f, 6.0f,
+                            0.0f, 0.95f, 0.75f, 0.25f, 135.0f, 0.0f,
+                            0.0f, 6.0f, 0.0f, 1.0f, -35.0f, 220.0f, 40.0f, 0.0f, 3.0f } },
+    { "Shimmer pad",      { 0.90f, 0.95f, 0.20f, 150.0f, 120.0f, 0.6f, -14.0f, -1.9f, 0.0f, 0.35f, 40.0f, 150.0f, 20000.0f,
+                            150.0f, 0.0f, 0.0f, -30.0f, 10.0f, 300.0f, 0.0f, -50.0f, -20.0f, 60.0f, 20.0f,
+                            0.0f, 120.0f, 0.0f, 6.0f,
+                            0.0f, 0.90f, 0.95f, 0.20f, 150.0f, 50.0f,
+                            40.0f, 6.0f, 1.0f, 0.0f, -30.0f, 250.0f, 60.0f, 40.0f, 3.0f } },
+    { "Two-stage plate",  { 0.90f, 0.30f, 0.30f, 80.0f, 100.0f, 1.2f, -16.0f, -1.5f, 0.0f, 0.30f, 10.0f, 100.0f, 20000.0f,
+                            120.0f, 0.0f, 0.0f, -30.0f, 10.0f, 300.0f, 0.0f, -50.0f, -20.0f, 60.0f, 20.0f,
+                            0.0f, 20.0f, 0.0f, 6.0f,
+                            50.0f, 0.70f, 0.80f, 0.55f, 170.0f, 30.0f,
+                            130.0f, 6.0f, 1.0f, 0.0f, -30.0f, 250.0f, 60.0f, 0.0f, 3.0f } },
 };
 
 static const int kTinplatePresetCount = sizeof(kTinplatePresets) / sizeof(kTinplatePresets[0]);
@@ -227,6 +280,43 @@ static inline double ms(const float note, const double bpm)
 }
 
 }   // namespace TinplateNote
+
+// ------------------------------------------------------------------------------------------------
+// Simple mode: the settings of a preset that need the advanced mode (plate B, ducking, clear, gate,
+// shimmer in use); a preset that has them switches to the advanced mode when loaded
+
+namespace TinplateMode {
+
+static inline bool usesAdvanced(const float values[])
+{
+    return values[kParamSplit] > 0.0f || values[kParamDuck] > 0.0f || values[kParamClear] > 0.5f
+        || values[kParamGate] > 0.5f || values[kParamShimmer] > 0.0f;
+}
+
+}   // namespace TinplateMode
+
+// ------------------------------------------------------------------------------------------------
+// Shimmer: the transpositions offered, semitones
+
+namespace TinplateShimmer {
+
+static const int kCount = 6;
+static const char* const kNames[kCount] = { "-12", "+5", "+7", "+12", "+19", "+24" };
+static const int kSemitones[kCount] = { -12, 5, 7, 12, 19, 24 };
+
+static inline int index(const float v)
+{
+    const int i = static_cast<int>(std::lround(v));
+    return i < 0 ? 0 : i >= kCount ? kCount - 1 : i;
+}
+
+// ratio of the frequencies
+static inline double ratio(const float v)
+{
+    return std::pow(2.0, kSemitones[index(v)] / 12.0);
+}
+
+}   // namespace TinplateShimmer
 
 // States saved with the project, written by the UI only (the DSP ignores them)
 enum { kStateAB = 0, kStateCount };

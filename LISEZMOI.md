@@ -85,6 +85,13 @@ Différences voulues avec l'original :
 | Attack, Release | constantes de temps du ducking, 1-200 ms (10) et 50-3000 ms (300), boutons logarithmiques |
 | Clear | (1.1.0) chaque nouvelle attaque vide la plaque (défaut : éteint) |
 | Floor, Trigger, Fade, Window | seuil d'armement -80..-20 dBFS (-50), seuil d'attaque -60..0 dBFS (-20), fondu de l'ancienne plaque 10-500 ms (60, logarithmique), fenêtre de détection 1-200 ms (20, logarithmique) |
+| Pre-delay B, Note B | (après 1.4.0, point U ; indépendant de celui de A depuis la session 80, demande de l'utilisateur) pré-retard propre de la plaque B, même bouton que celui de A : 0-250 ms, ou avec SYNC (commun aux deux) sa propre valeur de note (`note_b`) ; seconde lecture de la même ligne (`PreTap`, même fondu de 30 ms) ; même retard que A : mêmes échantillons, au bit près (décision « lecture propre » prise par bloc, `own`) ; préréglages d'usine : B = A, sauf Two-stage plate (10 et 130 ms) ; grisé si la plaque B n'a pas d'entrée ; test 22 (décalage exact, Pre-delay A sans effet sur la plaque B au bit près, note B 1/8 à 120 BPM) |
+| Drift | (après 1.4.0, point V, petit bouton DRIFT sous Depth et Rate) forme de la modulation : sinus (l'original) ou courbe aléatoire lissée (`PlateCore::Drift` : un point tiré dans [-1, 1] (xorshift32) toutes les 1/(2 Rate) s, raccordés en smoothstep ; graines propres à chaque passe-tout modulé et à chaque plaque, relancées par `activate`) ; passage sinus ↔ drift en fondu de 200 ms ; même profondeur, même RT60 (test 23 : 2,01 s mesurés, 2,07 affichés) ; Depth 0 : identique au sinus |
+| Gate | (après 1.4.0, point T, section 6 GATE) porte de la réverbération (défaut : éteinte, gain non appliqué, au bit près) : crête de l'entrée max(\|L\|, \|R\|) avant le pré-retard ; au-dessus de Threshold : ouverte, Hold ms de maintien ; puis gain → 0 linéairement en Fade ms, appliqué après le ducking ; fermée : plaques vidées (`activate`, fondu de Clear arrêté), sauf gel ; réouverture en 2 ms ; mise en marche : ouverte pour Hold ; sortie `meter_gate` (gain 0-1) pour l'état OPEN / closing / CLOSED ; test 24 (porte ouverte : au bit près sans porte ; fermée : 0 exact ; coup suivant : sortie d'une plaque neuve à 3e-21 ; gel : rien vidé) |
+| Gate threshold, Hold, Fade | seuil propre (décision de l'utilisateur) -60..0 dBFS (-30) ; maintien 10-2000 ms (250, logarithmique) ; fondu de fermeture 5-1000 ms (60, logarithmique) ; ligne GATE dans l'historique |
+| Shimmer | (après 1.4.0, point W, section 7 SHIMMER) 0-100 % (0 : non calculé, au bit près) : dans chaque moitié de chaque plaque, au point de sommation, le retour est mélangé à lui-même transposé (`PlateCore::Shifter`, un par moitié : passe-haut 120 Hz, deux lectures d'une ligne de 80 ms à demi-fenêtre d'écart pondérées sin² et cos²) à puissance constante (cos et sin de Shimmer × 90°), la part transposée × 1/√0,75 (perte du transposeur sur un signal large) ; rampe 20 ms ; 0 pendant le gel (queue gelée sans transposition) ; vidé par `activate` (Clear, Gate) ; test 25 |
+| Advanced (mode) | (après 1.4.0, session 80, demande de l'utilisateur) paramètre caché (`kParameterIsHidden`, non automatisable, après Bypass : index des autres paramètres inchangés), enregistré avec le projet, hors préréglages et jeux A/B ; 1 avancé (défaut : les projets 1.4.0 gardent leur son), 0 simple : Split, Duck, Clear, Gate, Shimmer pris comme éteints dans le DSP (plaque A seule), leurs réglages gardés ; mêmes rampes que les réglages eux-mêmes ; un préréglage d'usine qui s'en sert (`TinplateMode::usesAdvanced`) chargé en mode simple passe en avancé (DSP `loadProgram` et interface) ; test 26 (simple = ces réglages éteints au bit près ; bascule sans clic ; Two plates → avancé) |
+| Interval | transposition du shimmer à chaque tour : -12, +5, +7, +12 (défaut), +19, +24 demi-tons (`TinplateShimmer`, paramètre entier, liste énumérée pour l'hôte ; bouton à crans comme NOTE) |
 
 **Ducking** (1.1.0, `TinplatePlugin.cpp`, `TinplateDuck::targetDb`) : crête de l'entrée
 max(|L|, |R|) avant le Pre-delay ; baisse visée = dépassement du seuil en dB, au plus Duck ;
@@ -96,9 +103,10 @@ Duck 0 et baisse revenue sous 1e-3 dB : gain non appliqué, sortie au bit près 
 
 **Ordre des paramètres** (`TinplateParams.hpp`) : plaque (Bandwidth, Tail, Damping, Size, Depth,
 Rate), Wet, Dry, Link, Mix, Pre-delay, Low cut, High cut, Width, Output, ducking, Clear, Stereo
-input, Mono bass, Sync, Note, Split, Bandwidth B, Tail B, Damping B, Size B (après 1.2.0), puis Freeze et Bypass, puis les sorties (vu-mètres, puis historique
-`hist_in`, `hist_wet`, `hist_cut`, `hist_clears`) ; les préréglages (d'usine, de l'utilisateur,
-jeux A/B) couvrent `kParamBandwidth` .. `kParamSize2` (fichiers de préréglages de 1.2.0 : Split et la plaque B manquants prennent leurs défauts). Freeze et Bypass ont changé d'index après 1.2.0. Les index ont changé depuis 1.1.0 (Size,
+input, Mono bass, Sync, Note, Split, Bandwidth B, Tail B, Damping B, Size B (après 1.2.0), Smooth (1.4.0), Pre-delay B,
+Note B, Drift, Gate, Gate threshold, Hold, Gate fade, Shimmer, Interval (après 1.4.0), puis Freeze et Bypass, puis les sorties (vu-mètres, puis historique
+`hist_in`, `hist_wet`, `hist_cut`, `hist_clears`, puis `meter_gate`) ; les préréglages (d'usine, de l'utilisateur,
+jeux A/B) couvrent `kParamBandwidth` .. `kParamInterval` (fichiers de préréglages plus anciens : les clés manquantes prennent leurs défauts ; jeu A/B d'un projet plus ancien : valeurs manquantes à leurs défauts depuis la session 80, jeux d'avant 1.1.0 ignorés, `kAbMinValues`). Freeze et Bypass ont changé d'index après 1.2.0, 1.3.0 et 1.4.0. Les index ont changé depuis 1.1.0 (Size,
 Depth, Rate, Link, Mix, High cut insérés) : l'automation d'un projet 1.1.0 se rattache par les
 symboles là où l'hôte s'en sert (LV2, CLAP par identifiant : non vérifié). Aucune compatibilité avec
 1.0.0 (aucun projet 1.0.0, dit l'utilisateur) : ordre et symboles changés librement.
@@ -115,6 +123,16 @@ l'utilisateur : pas de remplacement du son gelé). Sortie
 près celle d'une plaque neuve nourrie depuis l'attaque ; 2e attaque pendant un fondu de 200 ms
 ignorée ; rampe de 500 ms et gel : identiques à Clear éteint ; même rampe avec Window 200 ms :
 vidée.
+
+**Shimmer, stabilité** : un tour envoie le contenu à f vers f (part cos) et vers f × rapport (part
+sin) ; sur la chaîne f, f × r, f × r²… la boucle est triangulaire, de diagonale cos × decay < 1 :
+la queue s'éteint quel que soit le gain de la part transposée (à 100 %, après les quelques tours
+qui la sortent de la bande). Une première version réinjectait la sortie transposée à l'entrée des
+plaques : elle s'auto-entretenait (mur de son à -6 dBFS, sans fin) dès Tail ≈ 0,85, écartée. Effet
+mesuré (Tail 1,16, Damping 0, Bandwidth 1) : à 25 % la queue garde à peu près sa durée, à 100 %
+elle s'éteint en 8 à 14 s au lieu de 30 (le contenu monte hors de la bande) ; test 25 : 880 Hz dans
+la queue d'un 440 Hz +30 dB à 50 % +12, 220 Hz +27 dB à -12 ; aux extrêmes (Tail 1,16, Damping 0,
+toutes parts et intervalles) dernière seconde ≤ -152 dBFS.
 
 Les coefficients des filtres d'origine ne dépendent pas de la fréquence d'échantillonnage (les
 retards, si) : à 96 kHz, Bandwidth et Damping coupent deux fois plus haut qu'à 48 kHz, comme dans
@@ -139,11 +157,40 @@ mesure à 10 % près entre les points de la table (15 cas, 44,1 et 96 kHz, dont 
 
 Préréglages d'usine : Default, Original (CAPS), Vocal plate, Drum plate, Ambience, Dark and
 long, Bright and wide, Send (100 % wet), Ducked vocal (1.1.0), Piano (clear), Snare (clear),
-Guitar (stereo) (1.2.0, point J : Clear, Link, entrée stéréo, Mono bass, Sync) ; réglés à la
+Guitar (stereo) (1.2.0, point J : Clear, Link, entrée stéréo, Mono bass, Sync), Two plates (1.3.0),
+Gated snare, Shimmer pad, Two-stage plate (après 1.4.0, point AA : porte ; shimmer 40 % +12 avec
+Drift et Smooth 50 % ; plaque A courte à 10 ms, plaque B longue à 130 ms) ; Smooth 50 % dans Dark
+and long, Bright and wide, Ducked vocal, Piano (clear) (point AA) ; réglés à la
 lecture des lois, **pas à l'oreille** (RT60 du manuel calculés par `TinplateRt60::seconds`).
 Préréglages de l'utilisateur : comme Brimstone (voir « Interface »).
 
 ## Interface
+**Après 1.4.0 (session 80)** : nouvelle disposition (« A : flux + table de mixage », choisie par
+l'utilisateur après une première version jugée incohérente), 900 × 888. Rangée du haut, ce qui fait
+la réverbération, dans l'ordre du signal : **1 INPUT** (150 de large ; PRE-DELAY A, PRE-DELAY B et
+SPLIT l'un sous l'autre, même rayon 18 ; SYNC (commun) à droite entre les deux pré-retards, STEREO à
+droite de Split ; pastilles A et B aux bouts de l'arc de Split), **2 PLATES** (430 de large) (une
+ligne par plaque : pastille, Bandwidth, Tail, Damping, Size, rayon 22, puis « RT60 500 HZ » et la
+valeur dans la couleur de la plaque), **3 LOOP** (commun aux deux plaques : Depth, Rate, DRIFT ;
+Smooth, Shimmer, Interval ; FREEZE). Dessous, ce qui la façonne, bandes de 300 × 110 à quatre
+boutons de rayon 18 (étiquettes en 10 points) : **4 CLEAR** et **5 TONE & WIDTH** (Low cut, High
+cut, Width, Mono bass), **6 DUCKING** et **7 GATE** (bouton et état dans la ligne de titre, comme
+CLEAR) ; à droite, **8 MIX** sur les deux rangées (faders DRY, REVERB, OUTPUT de 140, chaîne Link,
+vu-mètres verticaux IN, REV, OUT avec échelle dBFS ; valeur des vu-mètres dans le titre de leur
+bulle). Puis **9 HISTORY** et la courbe RT60.
+**Modes SIMPLE | ADVANCED** (en-tête, entre la copie A/B et le thème ; session 80) : en simple, la
+fenêtre passe à 900 × 510 (`applyMode` : contraintes et taille changées, largeur gardée) : 1 INPUT
+(PRE-DELAY centré, SYNC et STEREO côte à côte dessous), 2 PLATE (plaque A seule), 3 LOOP (Depth, Rate, Smooth ; DRIFT et FREEZE
+dessous), 4 TONE & WIDTH sur toute la largeur au-dessus de la courbe RT60, 5 MIX ; plaque B, Split,
+CLEAR, DUCKING, GATE, shimmer, HISTORY cachés. Disposition par mode : `Layout` (`kLayouts`), boutons
+déplacés par `knob(i)`, zones par `zoneRect(z)`. Préréglage de l'utilisateur ou d'usine qui se sert
+d'une fonction avancée : passage en avancé ; RANDOM en simple ne tire ni Split ni la plaque B. En-tête
+resserré (REVERB plus petit, boîte de préréglages 170, RANDOM 46). Démonstration
+`-DTINPLATE_UI_DEMO_SIMPLE=1` (zone 123 : MODE) ; `tools/capture_ui.sh` attend 900 × 888 (avancé) :
+le mode simple se capture à la main (`import` sur la fenêtre 900 × 510). Zones de démonstration : knobs 29 PRE-DELAY B, 30-32
+gate, 33-34 shimmer, 35 NOTE B ; bulles 120 DRIFT, 121 GATE, 122 GATE STATE ; `-DTINPLATE_UI_DEMO_EXTRAS=1`
+(plaque B +80 ms, Drift, Gate, Shimmer 35 %). Les cotes ci-dessous sont celles de 1.4.0.
+
 900 × 918 (858 en 1.2.0, 730 en 1.1.0, 600 en 1.0.0), redimensionnable (proportions gardées), HiDPI. Trois sections numérotées dans l'ordre
 du signal, 440 de haut (380 en 1.2.0) : **1 INPUT** (Pre-delay ou NOTE selon le petit bouton SYNC placé sous sa valeur, Split et le petit bouton
 STEREO de l'entrée stéréo sous la sienne), **2 PLATE** (après 1.2.0 : une ligne par plaque, pastille A (laiton) ou B (cuivre) à
@@ -180,7 +227,8 @@ Repris de Brimstone tel quel (même comportement, voir `../brimstone_vst3/LISEZM
   symboles des paramètres, `bandwidth`, `tail`, `damping`, `size`, `depth`, `rate`, `wet`, `dry`,
   `link`, `mix`, `predelay`, `lowcut`, `highcut`, `width`, `output`, `duck`, `threshold`,
   `attack`, `release`, `clear`, `floor`, `trigger`, `fade`, `window`, `stereo`, `monobass`,
-  `sync`, `note` ; Freeze et Bypass exclus) ;
+  `sync`, `note`, `split`, `bandwidth_b`, `tail_b`, `damping_b`, `size_b`, `smooth`, `predelay_b`,
+  `note_b`, `drift`, `gate`, `gate_threshold`, `hold`, `gate_fade`, `shimmer`, `interval` ; Freeze et Bypass exclus) ;
 - **A/B** : deux jeux de réglages, état DPF `ab` enregistré avec le projet ;
 - **thèmes** Slate (sombre) et Tin (clair, gris légèrement vert « sage » : gris clairs de 1.0.0
   mêlés à 22 % de (155, 175, 155) ; choisi par l'utilisateur parmi tin, pewter, mist, sage), pastille SLATE | TIN, préférence de l'utilisateur
@@ -299,6 +347,30 @@ Table des RT60 (à refaire si le cœur change) : commandes en tête de `tools/rt
   Validateur CLAP abandonné (décision de l'utilisateur). Interface revue avec l'utilisateur ; release publiée. Reste : écoute, réglage des préréglages à l'oreille, vrai hôte ; tout changement livré demande un nouveau numéro.
 - Pistes non faites : réglages des préréglages à l'oreille ;
   autres pistes dans `AMELIORATIONS.md`.
+- **1.5.0 (session 80, 2026-11-30, release GitHub `v1.5.0` publiée, notes `build/release/notes-1.5.0.md`)** : série 3 d'`AMELIORATIONS.md`,
+  T gate, U pré-retard de la plaque B, V Drift, W shimmer (dans la boucle), AA préréglages ; nouvelle
+  disposition 900 × 888 (INPUT, PLATES, LOOP ; CLEAR, TONE & WIDTH, DUCKING, GATE, MIX) ; modes
+  SIMPLE (900 × 510, fonctions avancées coupées dans le DSP) et ADVANCED (défaut), tests DSP 106.
+  Le changement de taille de la fenêtre au basculement n'est vu que dans la version autonome sous
+  Wine : à essayer dans un vrai hôte.
+  Release : version 1.5.0 dans `getVersion`, l'installateur, `README.md`, les deux manuels (25 et
+  23 pages : interface refaite, Pre-delay B, Drift, Shimmer, Gate, mode simple, trois préréglages ;
+  sans avertissement de pdflatex) ; captures `doc/captures/capture_interface.png` (Slate, préréglage
+  15 Two-stage plate), `capture_interface_tin.png` (Tin, préréglage 12, `_CLEAR`, `_OPTIONS`,
+  `_SYNC`, `_EXTRAS`, bulle 33 Shimmer), `capture_interface_simple.png` (Slate, `_SIMPLE`,
+  préréglage 0, prise à la main) ; `build.sh` sans avertissement, tests DSP 106/106, validateur
+  VST3 47/47 Linux et Windows, installateur `/S` sous Wine (VST3 identique, CLAP, deux manuels
+  identiques, deux raccourcis, puis tout retiré). Release `v1.4.0` supprimée de GitHub (règle :
+  une seule release), étiquette gardée. Restent : écoute, vrai hôte (dont le redimensionnement au
+  changement de mode) ; tout changement livré demande un nouveau numéro. Vérifié : `build.sh` sans avertissement, tests DSP 105/105 (strict et
+  `-ffast-math` ; test 1 : nouveautés au neutre = CAPS au bit), validateur VST3 47/47 Linux et
+  Windows, interface vue (capture, thème Tin, `_EXTRAS`). Banc (`tests/bench_cpu.cpp`, cas `preb`,
+  `drift`, `gate`, `shimmer`) : au neutre +2 à 3 % sur 1.4.0 mesurée en même temps (bruit ; les
+  branches de Drift et du shimmer dans la boucle) ; Shimmer 50 % +46 % (127 ns par trame contre 87),
+  Drift +17 %, Gate +4 %, Pre-delay B ≈ Split 50. Restent : version 1.5.0 (`getVersion`,
+  installateur, `README.md`, manuels FR/EN : nouvelles sections et captures), écoute (Shimmer pad,
+  Gated snare, Two-stage plate, 0,5 de Smooth), vrai hôte. Le `build.sh` a réécrit
+  `bin/Tinplate-Reverb-1.4.0-setup.exe` avec ce code non publié (piège connu).
 - **1.3.0 (session 76, 2026-11-27, release GitHub `v1.3.0` publiée, notes `build/release/notes-1.3.0.md`)** : N deuxième plaque en parallèle (Split,
   Bandwidth B, Tail B, Damping B, Size B, préréglage Two plates ; zones de démonstration : knobs
   23 Split, 24-27 plaque B), O cadres du haut plus hauts et vu-mètres agrandis (900 × 918).

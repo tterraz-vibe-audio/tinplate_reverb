@@ -35,6 +35,22 @@
  * are at Smooth 0 (exact, out of a glide of the size).  The tail is shorter for the same decay:
  * the caller compensates (TinplateSmooth).
  *
+ * Drift (setShape, 0..1; 0: the original sine): the delay of each modulated allpass follows a
+ * smoothed random curve instead of the sine (Drift: a new random point in [-1, 1] every half period
+ * of the rate, joined by smoothstep), mixed with the sine by the weight given; the two allpasses
+ * and the plates have their own sequences (seeds), restarted by activate().
+ *
+ * Shimmer (setShimmer, 0..1; 0: the original, not computed): at the summation point of each half,
+ * the signal coming back from the other half is mixed with itself transposed (Shifter: one per
+ * half, high-passed), at constant power: cos and sin of shimmer x 90 degrees (the two are
+ * uncorrelated: other frequencies).  Each round trip transposes once more (an octave up climbs
+ * until the bandwidth and damping take it away).  The transposed share is raised by kShimmerGain:
+ * the transposer loses 1.25 dB on a broad signal (its two reads, uncorrelated, crossfaded).
+ * Stability: a round trip takes the content at f to f and to f x ratio; over the chain of
+ * frequencies f, f x ratio, f x ratio^2... the loop is triangular, its diagonal cos x decay < 1:
+ * the tail dies away whatever the gain of the transposed share (at 100 %, after the few round trips
+ * that take it out of the band).  Emptied by activate().
+ *
  * Signal flow (mono input, stereo output):
  *   x -> bandwidth low-pass -> 4 input allpasses (diffusion)
  *     -> two cross-coupled halves, each: modulated allpass -> delay -> damping low-pass
@@ -180,13 +196,58 @@ public:
     }
 };
 
-// allpass lattice whose delay is modulated by a sine (chorus of the tank)
+// smoothed random curve in [-1, 1]: a new random point every 1 / (2 f) s (as often as a sine of
+// frequency f reaches a peak), joined by smoothstep (continuous slope)
+class Drift
+{
+public:
+    void setSeed(const unsigned seed) { fSeed = seed; }
+
+    void setF(const double f, const double fs) { fStep = 2.0 * f / fs; }
+
+    void reset()
+    {
+        fState = fSeed != 0 ? fSeed : 1u;
+        fFrom = 0.0;
+        fTo = next();
+        fT = 0.0;
+    }
+
+    double get()
+    {
+        fT += fStep;
+        if (fT >= 1.0)
+        {
+            fT -= std::floor(fT);
+            fFrom = fTo;
+            fTo = next();
+        }
+        return fFrom + (fTo - fFrom) * fT * fT * (3.0 - 2.0 * fT);
+    }
+
+private:
+    // xorshift32, uniform in [-1, 1]
+    double next()
+    {
+        fState ^= fState << 13;
+        fState ^= fState >> 17;
+        fState ^= fState << 5;
+        return fState * (2.0 / 4294967295.0) - 1.0;
+    }
+
+    unsigned fSeed = 1u, fState = 1u;
+    double fStep = 0.0, fFrom = 0.0, fTo = 0.0, fT = 0.0;
+};
+
+// allpass lattice whose delay is modulated by a sine (chorus of the tank), or by a drift
 class ModLattice
 {
 public:
     float n0 = 0.0f, width = 0.0f;
+    float shape = 0.0f;   // weight of the drift (0: the sine alone, the original)
     Delay delay;
     Sine lfo;
+    Drift drift;
 
     // room for a width up to 2 w (depth 200 %)
     void init(const int n, const int w, const int capacity)
@@ -200,11 +261,80 @@ public:
 
     float process(float x, const double d)
     {
-        const float y = delay.getLinear(n0 + width * lfo.get());
+        double m = lfo.get();
+        if (shape > 0.0f)
+            m += (drift.get() - m) * shape;
+        const float y = delay.getLinear(n0 + width * m);
         x += d * y;
         delay.put(x);
         return y - d * x;   // note sign
     }
+};
+
+// Transposer (shimmer): two reads of a delay line of kWindowS seconds whose delay moves at
+// (1 - ratio) samples per sample and wraps, half a window apart, weighted by sin^2 and cos^2 of the
+// position in the window (their sum is 1: gain at most 1; each read is silent when it jumps); linear
+// interpolation; a one-pole high-pass before it (kHighPassHz).  A change of the ratio changes the
+// speed only (no jump).
+class Shifter
+{
+public:
+    static constexpr double kWindowS = 0.08;
+    static constexpr double kHighPassHz = 120.0;
+
+    void init(const double fs)
+    {
+        fWindow = kWindowS * fs;
+        const unsigned n = nextPowerOf2(static_cast<unsigned>(fWindow) + 4);
+        fBuffer.assign(n, 0.0f);
+        fMask = n - 1;
+        fHighPass = static_cast<float>(std::exp(-2.0 * M_PI * kHighPassHz / fs));
+        reset();
+    }
+
+    void reset()
+    {
+        std::fill(fBuffer.begin(), fBuffer.end(), 0.0f);
+        fWrite = 0;
+        fPos = 0.0;
+        fHpX = fHpY = 0.0f;
+    }
+
+    // ratio of the frequencies (2: an octave up)
+    void setRatio(const double r) { fSpeed = (1.0 - r) / fWindow; }
+
+    float process(const float x)
+    {
+        const float h = fHighPass * (fHpY + x - fHpX);
+        fHpX = x;
+        fHpY = h;
+        fBuffer[fWrite] = h;
+        fPos += fSpeed;
+        fPos -= std::floor(fPos);
+        double q = fPos + 0.5;
+        if (q >= 1.0)
+            q -= 1.0;
+        const float s = static_cast<float>(std::sin(M_PI * fPos));
+        const float y = s * s * read(fPos * fWindow) + (1.0f - s * s) * read(q * fWindow);
+        fWrite = (fWrite + 1) & fMask;
+        return y;
+    }
+
+private:
+    // the sample written d samples ago (0: this one), linear interpolation
+    float read(const double d) const
+    {
+        const unsigned i = static_cast<unsigned>(d);
+        const float f = static_cast<float>(d - i);
+        const float a = fBuffer[(fWrite - i) & fMask];
+        const float b = fBuffer[(fWrite - i - 1) & fMask];
+        return a + (b - a) * f;
+    }
+
+    std::vector<float> fBuffer;
+    unsigned fMask = 0, fWrite = 0;
+    double fWindow = 1.0, fPos = 0.0, fSpeed = 0.0;
+    float fHighPass = 0.0f, fHpX = 0.0f, fHpY = 0.0f;
 };
 
 // one-pole low-pass y = a0 x + b1 y1
@@ -245,9 +375,11 @@ public:
         LP1 damping[2];
         int taps[12];
         Lattice shorts[4][2];   // Smooth: short allpasses at the read end of each delay
+        Shifter shifter[2];     // shimmer: one per half, at its summation point
     } tank;
 
     static constexpr float kMinSize = 0.5f, kMaxSize = 2.0f;
+    static constexpr double kShimmerGain = 1.1547005383792515;   // 1 / sqrt(0.75)
 
     // lengths of the delay lines for sample rate fs, size 1 (allocates room for kMaxSize)
     void init(const float fs)
@@ -296,6 +428,9 @@ public:
                 fShort[i] += m;
             }
         }
+
+        tank.shifter[0].init(fs);
+        tank.shifter[1].init(fs);
 
         static const float t[] = {
             0.0089378717113000241f, 0.099929437854910791f, 0.064278754074123853f,
@@ -371,14 +506,51 @@ public:
             tank.mlattice[i].reset();
             tank.lattice[i].reset();
             tank.damping[i].reset();
+            tank.shifter[i].reset();
         }
         tank.mlattice[0].lfo.setF(fRate, fFs, fPhase);
         tank.mlattice[1].lfo.setF(fRate, fFs, fPhase + .5 * M_PI);
+        for (int i = 0; i < 2; ++i)
+        {
+            tank.mlattice[i].drift.setF(fRate, fFs);
+            tank.mlattice[i].drift.reset();
+        }
     }
 
     // phase of the modulation at activate(), radians (0: the original); a second plate in
     // parallel starts elsewhere, so that two plates with the same settings are not identical
     void setPhase(const double phase) { fPhase = phase; }
+
+    // seeds of the drifts of the two modulated allpasses (a plate in parallel: others)
+    void setSeed(const unsigned seed)
+    {
+        tank.mlattice[0].drift.setSeed(seed);
+        tank.mlattice[1].drift.setSeed(seed * 2654435761u + 0x9e3779b9u);
+    }
+
+    // share of the feedback transposed, 0..1 (0: the original, not computed); a start from 0
+    // empties the transposers
+    void setShimmer(const float s)
+    {
+        if (s > 0.0f && fShimmer <= 0.0f)
+        {
+            tank.shifter[0].reset();
+            tank.shifter[1].reset();
+        }
+        fShimmer = s;
+        fShimmerDry = s <= 0.0f ? 1.0f : static_cast<float>(std::cos(0.5 * M_PI * s));
+        fShimmerWet = s <= 0.0f ? 0.0f : static_cast<float>(kShimmerGain * std::sin(0.5 * M_PI * s));
+    }
+
+    // ratio of the frequencies of the shimmer (2: an octave up)
+    void setShimmerRatio(const double r)
+    {
+        tank.shifter[0].setRatio(r);
+        tank.shifter[1].setRatio(r);
+    }
+
+    // weight of the drift in the modulation, 0..1 (0: the sine, the original)
+    void setShape(const float k) { tank.mlattice[0].shape = tank.mlattice[1].shape = k; }
 
     // rate of the modulation, Hz (the original: 1.2), changed without a jump of phase
     void setModRate(const double hz)
@@ -388,6 +560,8 @@ public:
         fRate = hz;
         tank.mlattice[0].lfo.retune(2 * M_PI * hz / fFs);
         tank.mlattice[1].lfo.retune(2 * M_PI * hz / fFs);
+        tank.mlattice[0].drift.setF(hz, fFs);
+        tank.mlattice[1].drift.setF(hz, fFs);
     }
 
     // the second input channel emptied (stereo input off: it is not computed)
@@ -487,9 +661,15 @@ private:
     // the tank, its two halves fed with xLeft and xRight (the original: both the same)
     void tankStep(const float inLeft, const float inRight, const float decay, float* const outL, float* const outR)
     {
-        // summation point
-        double xl = inLeft + decay * delayGet(3);
-        double xr = inRight + decay * delayGet(1);
+        // summation point (shimmer: a share of what comes back transposed)
+        float fl = delayGet(3), fr = delayGet(1);
+        if (fShimmer > 0.0f)
+        {
+            fl = fShimmerDry * fl + fShimmerWet * tank.shifter[0].process(fl);
+            fr = fShimmerDry * fr + fShimmerWet * tank.shifter[1].process(fr);
+        }
+        double xl = inLeft + decay * fl;
+        double xr = inRight + decay * fr;
 
         // lh
         xl = tank.mlattice[0].process(xl, dediff1);
@@ -609,6 +789,7 @@ private:
     double fPhase = 0.0;
     float fSize = 1.0f;
     float fSmooth = 0.0f, fShortDiff = 0.0f;
+    float fShimmer = 0.0f, fShimmerDry = 1.0f, fShimmerWet = 0.0f;   // share, its cos and sin x 90 degrees
     bool fShortsOn = false;   // Smooth > 0: the short allpasses in the loop
     int fShort[4] = {};   // total length of the short allpasses after each delay, samples
     float fBase[kLengths] = {}, fLen[kLengths] = {}, fTarget[kLengths] = {}, fStep[kLengths] = {};

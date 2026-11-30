@@ -85,6 +85,25 @@
  * emptied and no longer computed; it starts again empty, at its settings at once, its send
  * ramped up in 20 ms.  Split 0 (the default): plate A only, gain exactly 1, the output to the bit
  * that of a single plate; Split 100: plate B only.
+ *
+ * Pre-delay B (after 1.4.0): plate B has its own pre-delay, a second read of the same line
+ * (crossfaded the same way), in ms or, locked to the tempo, its own note value; the same delay as
+ * plate A: the same samples, the output to the bit.
+ *
+ * Drift (after 1.4.0): shape of the modulation, sine (the original) or smoothed random
+ * (PlateCore::Drift); a change crossfades the two in 200 ms.
+ *
+ * Gate (after 1.4.0): the reverb is cut once the input peak max(|L|, |R|) (before the pre-delay)
+ * has stayed under the gate threshold for Hold ms: its gain falls linearly to 0 in Fade ms, then
+ * the plates are emptied, except while frozen; the input over the threshold opens it again in
+ * 2 ms.  Off: no gain applied, to the bit.  Gate on: it starts open, for Hold.
+ *
+ * Shimmer (after 1.4.0): in each plate, a share of the feedback transposed (PlateCore), ramped in
+ * 20 ms; the freeze takes it to 0 (a frozen tail keeps its pitch).  0 %: not computed, to the bit.
+ *
+ * Simple mode (after 1.4.0; hidden parameter Advanced at 0): Split, Duck, Clear, Gate and Shimmer
+ * are taken as off (plate A alone), whatever their settings, which are kept; switched with the
+ * same ramps as the settings themselves.  Advanced (the default): as above.
  */
 
 #include "DistrhoPlugin.hpp"
@@ -300,6 +319,45 @@ struct PlateLine
 
 static const float kStopLevel = 1e-6f;   // -120 dBFS: a plate whose send is 0 stops under it
 
+// A read of the pre-delay line: its delay, and the next one while it crossfades (30 ms)
+struct PreTap
+{
+    unsigned cur = 0, next = 0;
+    int fade = 0, length = 1;
+
+    // new delay d (samples, at most mask - 1); ramp = false: taken at once
+    void target(const unsigned d, const unsigned mask, const bool ramp, const double sr)
+    {
+        if (!ramp)
+        {
+            cur = next = std::min(d, mask - 1);
+            fade = 0;
+        }
+        else if (fade == 0 && d != cur)
+        {
+            next = std::min(d, mask - 1);
+            length = fade = std::max(1, static_cast<int>(0.03 * sr));
+        }
+    }
+
+    // both channels delayed, at write position pos (written)
+    void read(const std::vector<float> (&pre)[2], const unsigned pos, const unsigned mask, float& dl, float& dr)
+    {
+        dl = pre[0][(pos - cur) & mask];
+        dr = pre[1][(pos - cur) & mask];
+        if (fade > 0)
+        {
+            const float t = 1.0f - static_cast<float>(fade) / length;
+            dl += (pre[0][(pos - next) & mask] - dl) * t;
+            dr += (pre[1][(pos - next) & mask] - dr) * t;
+            if (--fade == 0)
+                cur = next;
+        }
+    }
+
+    bool same(const PreTap& o) const { return cur == o.cur && next == o.next && fade == o.fade; }
+};
+
 class TinplatePlugin : public Plugin
 {
 public:
@@ -321,11 +379,11 @@ protected:
     {
         return "Plate reverb after CAPS PlateX2 (Plate2x2) by Tim Goetze: Dattorro's plate, "
                "with a second plate in parallel, pre-delay, size, smooth, modulation, low and high cut, width, "
-               "freeze, ducking and clear.";
+               "freeze, ducking, clear, gate and shimmer.";
     }
     const char* getMaker() const override { return "Tinplate"; }
     const char* getLicense() const override { return "GPL-3.0-or-later"; }
-    uint32_t getVersion() const override { return d_version(1, 4, 0); }
+    uint32_t getVersion() const override { return d_version(1, 5, 0); }
 
     void initParameter(const uint32_t index, Parameter& p) override
     {
@@ -375,9 +433,51 @@ protected:
         case kParamDamping2:  set(p, "Damping B", "damping_b", ""); break;
         case kParamSize2:     set(p, "Size B", "size_b", "%"); break;
         case kParamSmooth:    set(p, "Smooth", "smooth", "%"); break;
+        case kParamPredelay2: set(p, "Pre-delay B", "predelay_b", "ms"); break;
+        case kParamNote2:
+            set(p, "Pre-delay B note", "note_b", "");
+            noteValues(p);
+            break;
+        case kParamModShape:
+            set(p, "Modulation drift", "drift", "");
+            p.hints |= kParameterIsBoolean | kParameterIsInteger;
+            break;
+        case kParamGate:
+            set(p, "Gate", "gate", "");
+            p.hints |= kParameterIsBoolean | kParameterIsInteger;
+            break;
+        case kParamGateThreshold: set(p, "Gate threshold", "gate_threshold", "dB"); break;
+        case kParamHold:
+            set(p, "Gate hold", "hold", "ms");
+            p.hints |= kParameterIsLogarithmic;
+            break;
+        case kParamGateFade:
+            set(p, "Gate fade", "gate_fade", "ms");
+            p.hints |= kParameterIsLogarithmic;
+            break;
+        case kParamShimmer:   set(p, "Shimmer", "shimmer", "%"); break;
+        case kParamInterval:
+            set(p, "Shimmer interval", "interval", "");
+            p.hints |= kParameterIsInteger;
+            p.enumValues.count = TinplateShimmer::kCount;
+            p.enumValues.restrictedMode = true;
+            {
+                ParameterEnumerationValue* const v = new ParameterEnumerationValue[TinplateShimmer::kCount];
+                for (int i = 0; i < TinplateShimmer::kCount; ++i)
+                {
+                    v[i].label = TinplateShimmer::kNames[i];
+                    v[i].value = static_cast<float>(i);
+                }
+                p.enumValues.values = v;
+            }
+            break;
         case kParamFreeze:
             set(p, "Freeze", "freeze", "");
             p.hints |= kParameterIsBoolean | kParameterIsInteger;
+            break;
+        case kParamAdvanced:
+            set(p, "Advanced mode", "advanced", "");
+            p.hints = kParameterIsHidden | kParameterIsBoolean | kParameterIsInteger;   // not automatable
             break;
         case kParamMeterIn:  output(p, "Input level", "meter_in", "dB"); break;
         case kParamMeterWet: output(p, "Reverb level", "meter_wet", "dB"); break;
@@ -420,23 +520,18 @@ protected:
             break;
         case kParamNote:
             set(p, "Pre-delay note", "note", "");
-            p.hints |= kParameterIsInteger;
-            p.enumValues.count = TinplateNote::kCount;
-            p.enumValues.restrictedMode = true;
-            {
-                ParameterEnumerationValue* const v = new ParameterEnumerationValue[TinplateNote::kCount];
-                for (int i = 0; i < TinplateNote::kCount; ++i)
-                {
-                    v[i].label = TinplateNote::kNames[i];
-                    v[i].value = static_cast<float>(i);
-                }
-                p.enumValues.values = v;
-            }
+            noteValues(p);
             break;
         case kParamHistIn:     output(p, "History input", "hist_in", ""); break;
         case kParamHistWet:    output(p, "History reverb", "hist_wet", ""); break;
         case kParamHistCut:    output(p, "History cut", "hist_cut", "dB"); break;
         case kParamHistClears: output(p, "History clearings", "hist_clears", ""); break;
+        case kParamMeterGate:
+            output(p, "Gate gain", "meter_gate", "");
+            p.ranges.min = 0.0f;
+            p.ranges.max = 1.0f;
+            p.ranges.def = 1.0f;
+            break;
         case kParamMeterClear:
             output(p, "Clear state", "meter_clear", "");
             p.ranges.min = 0.0f;
@@ -489,6 +584,8 @@ protected:
             return;
         for (int i = 0; i < kPresetParamCount; ++i)
             fParams[i] = kTinplatePresets[index].values[i];
+        if (TinplateMode::usesAdvanced(kTinplatePresets[index].values))
+            fParams[kParamAdvanced] = 1.0f;
     }
 
     float getParameterValue(const uint32_t index) const override
@@ -529,26 +626,31 @@ protected:
         float* const outR = outputs[1];
         float peakIn = 0.0f, peakWet = 0.0f, peakOut = 0.0f, peakDuck = 0.0f;
         const bool monoBass = !fMonoBass.identity();   // on, or its state not yet empty
+        const bool frozen = fParams[kParamFreeze] > 0.5f;
+        // plate B reads the pre-delay line on its own when its delay differs from that of plate A
+        // (the same targets keep them the same through the block)
+        const bool own = !fPreB.same(fPreA);
 
         for (uint32_t i = 0; i < frames; ++i)
         {
             const float sl = inL[i], sr = inR[i];
             fNormal = -fNormal;
+            // pre-delay: plate A, and plate B when it reads later
+            fPre[0][fPrePos] = sl;
+            fPre[1][fPrePos] = sr;
             float dl, dr;
-            preDelay(sl, sr, dl, dr);
-            float x = (dl + dr + fNormal) * .5;
+            fPreA.read(fPre, fPrePos, fPreMask, dl, dr);
             const float inGain = fInGain.next();
-            x = x * inGain;
-            // stereo input: t = 1, each channel into one half of the plate (t ramps on a change)
             const bool stereo = fStereo.moving() || fStereo.cur != 0.0f;
-            float xa = x, xb = 0.0f, t = 0.0f;
-            if (stereo)
+            const float t = stereo ? fStereo.next() : 0.0f;
+            Feed feedA, feedB;
+            makeFeed(dl, dr, inGain, stereo, t, feedA);
+            if (own)
             {
-                t = fStereo.next();
-                const float l = (dl + fNormal) * inGain;
-                xa = t == 1.0f ? l : x + (l - x) * t;
-                xb = (dr + fNormal) * inGain;
+                fPreB.read(fPre, fPrePos, fPreMask, dl, dr);
+                makeFeed(dl, dr, inGain, stereo, t, feedB);
             }
+            fPrePos = (fPrePos + 1) & fPreMask;
 
             if (fModulation.moving())
             {
@@ -568,6 +670,24 @@ protected:
                     line.plate[1].setSmooth(v);
                 }
             }
+            if (fShimmer.moving())
+            {
+                const float v = fShimmer.next();
+                for (PlateLine& line : fLines)
+                {
+                    line.plate[0].setShimmer(v);
+                    line.plate[1].setShimmer(v);
+                }
+            }
+            if (fShape.moving())
+            {
+                const float v = fShape.next();
+                for (PlateLine& line : fLines)
+                {
+                    line.plate[0].setShape(v);
+                    line.plate[1].setShape(v);
+                }
+            }
 
             if (fClearOn || fArmed)
                 detectAttack(std::fmax(std::fabs(sl), std::fabs(sr)));
@@ -579,14 +699,15 @@ protected:
                                       : 0.0f;
             float wl = 0.0f, wr = 0.0f;
             if (fLines[0].running)
-                runLine(fLines[0], stereo, x, xa, xb, t, fading, fade, wl, wr);
+                runLine(fLines[0], stereo, feedA, t, fading, fade, wl, wr);
             if (fLines[1].running)
             {
                 float pl, pr;
-                runLine(fLines[1], stereo, x, xa, xb, t, fading, fade, pl, pr);
+                runLine(fLines[1], stereo, own ? feedB : feedA, t, fading, fade, pl, pr);
                 wl += pl;
                 wr += pr;
             }
+
             if (fading && --fFadeLeft == 0)
                 for (PlateLine& line : fLines)
                     line.plate[1 - fCur].activate();
@@ -625,6 +746,12 @@ protected:
                 wr *= g;
                 peakDuck = std::fmax(peakDuck, fDuckDb);
             }
+            if (fGateOn || fGateGain != 1.0f)
+            {
+                const float g = gateGain(std::fmax(std::fabs(sl), std::fabs(sr)), frozen);
+                wl *= g;
+                wr *= g;
+            }
             peakWet = std::fmax(peakWet, std::fmax(std::fabs(wl), std::fabs(wr)));
 
             const float wet = fWet.next();
@@ -651,6 +778,8 @@ protected:
             peakOut = std::fmax(peakOut, std::fmax(std::fabs(yl), std::fabs(yr)));
         }
         fNormal = -fNormal;   // as the original after each block
+        if (!own)
+            fPreB = fPreA;   // the same delay: follows plate A
 
         // a plate whose send is 0 stops once its tail has died away
         const int quietLength = static_cast<int>(0.05 * getSampleRate());
@@ -682,6 +811,7 @@ protected:
         fParams[kParamHistWet] = std::fmin(fRecentWet.value(), 2.0f);
         fParams[kParamHistCut] = fRecentCut.value();
         fParams[kParamHistClears] = static_cast<float>(fClears % 1000u);
+        fParams[kParamMeterGate] = fGateGain;
     }
 
 private:
@@ -690,6 +820,21 @@ private:
         p.name = name;
         p.symbol = symbol;
         p.unit = unit;
+    }
+
+    // a note value of the pre-delay: integer, the list of TinplateNote for the host
+    static void noteValues(Parameter& p)
+    {
+        p.hints |= kParameterIsInteger;
+        p.enumValues.count = TinplateNote::kCount;
+        p.enumValues.restrictedMode = true;
+        ParameterEnumerationValue* const v = new ParameterEnumerationValue[TinplateNote::kCount];
+        for (int i = 0; i < TinplateNote::kCount; ++i)
+        {
+            v[i].label = TinplateNote::kNames[i];
+            v[i].value = static_cast<float>(i);
+        }
+        p.enumValues.values = v;
     }
 
     static void output(Parameter& p, const char* name, const char* symbol, const char* unit)
@@ -703,6 +848,29 @@ private:
         p.ranges.def = -60.0f;
     }
 
+    // input of one plate: mono x, or the two halves xa, xb (stereo input)
+    struct Feed
+    {
+        float x = 0.0f, xa = 0.0f, xb = 0.0f;
+    };
+
+    // input of a plate from its delayed channels
+    void makeFeed(const float dl, const float dr, const float inGain, const bool stereo, const float t, Feed& f) const
+    {
+        float x = (dl + dr + fNormal) * .5;
+        x = x * inGain;
+        f.x = x;
+        f.xa = x;
+        f.xb = 0.0f;
+        if (stereo)
+        {
+            // stereo input: t = 1, each channel into one half of the plate (t ramps on a change)
+            const float l = (dl + fNormal) * inGain;
+            f.xa = t == 1.0f ? l : x + (l - x) * t;
+            f.xb = (dr + fNormal) * inGain;
+        }
+    }
+
     void allocate()
     {
         const double sr = getSampleRate();
@@ -711,6 +879,7 @@ private:
             {
                 p.init(static_cast<float>(sr));
                 p.setPhase(k == 0 ? 0.0 : 0.25 * M_PI);   // plate B: modulation 45 degrees later
+                p.setSeed(k == 0 ? 0x2545f491u : 0x6c8e9cf5u);
             }
         const unsigned n = PlateCore::nextPowerOf2(static_cast<unsigned>(0.001 * kPredelayMaxMs * sr) + 2);
         fPre[0].assign(n, 0.0f);
@@ -724,6 +893,7 @@ private:
         const double sr = getSampleRate();
         const int n = ramp ? static_cast<int>(0.02 * sr) : 0;
         const bool freeze = fParams[kParamFreeze] > 0.5f;
+        const bool advanced = fParams[kParamAdvanced] > 0.5f;   // simple: plate B, duck, clear, gate, shimmer off
 
         fInGain.set(freeze ? 0.0f : 1.0f, n);
         fModulation.set(freeze ? 0.0f : fParams[kParamModDepth] / 100.0f, ramp ? static_cast<int>(0.2 * sr) : 0);
@@ -735,8 +905,18 @@ private:
         // smooth: the coefficients of the tanks in 20 ms; each tail compensated (Smooth.hpp)
         const float smooth = std::fmin(std::fmax(fParams[kParamSmooth], 0.0f), 100.0f) * 0.01f;
         fSmooth.set(smooth, n);
+        // shape of the modulation: sine to drift in 200 ms
+        fShape.set(fParams[kParamModShape] > 0.5f ? 1.0f : 0.0f, ramp ? static_cast<int>(0.2 * sr) : 0);
+        // shimmer (none while frozen)
+        const float shimmer = freeze || !advanced ? 0.0f
+                                                  : std::fmin(std::fmax(fParams[kParamShimmer], 0.0f), 100.0f) * 0.01f;
+        fShimmer.set(shimmer, n);
+        const double ratio = TinplateShimmer::ratio(fParams[kParamInterval]);
+        for (PlateLine& line : fLines)
+            for (PlateCore::Plate& p : line.plate)
+                p.setShimmerRatio(ratio);
         // the two plates: sends (constant power; exactly 1 and 0 at the ends) and coefficients
-        const float split = std::fmin(std::fmax(fParams[kParamSplit], 0.0f), 100.0f);
+        const float split = advanced ? std::fmin(std::fmax(fParams[kParamSplit], 0.0f), 100.0f) : 0.0f;
         const double angle = 0.5 * M_PI * 0.01 * split;
         const float sends[2] = { split <= 0.0f ? 1.0f : split >= 100.0f ? 0.0f : static_cast<float>(std::cos(angle)),
                                  split <= 0.0f ? 0.0f : split >= 100.0f ? 1.0f : static_cast<float>(std::sin(angle)) };
@@ -763,6 +943,8 @@ private:
                     p.setDamping(damp);
                     p.setModulation(fModulation.cur);
                     p.setSmooth(fSmooth.cur);
+                    p.setShape(fShape.cur);
+                    p.setShimmer(fShimmer.cur);
                     p.setSize(size, 0);
                     p.finishGlide();
                 }
@@ -802,37 +984,39 @@ private:
         fLowCut.set(fParams[kParamLowCut], sr, n);
         fHighCut.set(fParams[kParamHighCut], sr, n);
         // ducking: no ramp, the cut is smoothed by the attack and release themselves
-        fDuckDepth = fParams[kParamDuck];
+        fDuckDepth = advanced ? fParams[kParamDuck] : 0.0f;
         fDuckThresholdDb = fParams[kParamThreshold];
         fDuckThreshold = std::pow(10.0f, fDuckThresholdDb * 0.05f);
         fDuckAttack = std::exp(-1000.0 / (std::fmax(fParams[kParamAttack], 0.01f) * sr));
         fDuckRelease = std::exp(-1000.0 / (std::fmax(fParams[kParamRelease], 0.01f) * sr));
         // clear
-        fClearOn = fParams[kParamClear] > 0.5f;
+        fClearOn = advanced && fParams[kParamClear] > 0.5f;
         fFloor = std::pow(10.0f, fParams[kParamFloor] * 0.05f);
         fTrigger = std::pow(10.0f, fParams[kParamTrigger] * 0.05f);
         fEnvRelease = static_cast<float>(std::exp(-1.0 / (0.03 * sr)));
         fRiseMax = std::max(1, static_cast<int>(1e-3 * fParams[kParamWindow] * sr));
         fFlashLength = static_cast<int>(0.2 * sr);
+        // gate: no ramp, it has its own fades
+        const bool gate = advanced && fParams[kParamGate] > 0.5f;
+        fGateThreshold = std::pow(10.0f, fParams[kParamGateThreshold] * 0.05f);
+        fGateHold = std::max(1, static_cast<int>(1e-3 * fParams[kParamHold] * sr));
+        fGateDown = 1.0f / std::max(1.0f, static_cast<float>(1e-3 * fParams[kParamGateFade] * sr));
+        fGateUp = 1.0f / std::max(1.0f, static_cast<float>(0.002 * sr));
+        if (gate && !fGateOn)
+            fGateLeft = fGateHold;   // on: open for Hold
+        fGateOn = gate;
 
-        // pre-delay: ms, or a note value at the tempo of the host
-        const double preMs = fParams[kParamSync] > 0.5f ? TinplateNote::ms(fParams[kParamNote], fBpm)
-                                                        : static_cast<double>(fParams[kParamPredelay]);
-        const unsigned pd = static_cast<unsigned>(std::lround(preMs * 1e-3 * sr));
-        if (!ramp)
-        {
-            fPreCur = fPreNext = std::min(pd, fPreMask - 1);
-            fPreFade = 0;
-        }
-        else if (fPreFade == 0 && pd != fPreCur)
-        {
-            fPreNext = std::min(pd, fPreMask - 1);
-            fPreFadeLength = fPreFade = std::max(1, static_cast<int>(0.03 * sr));
-        }
+        // pre-delays of the two plates: ms, or note values at the tempo of the host
+        const bool sync = fParams[kParamSync] > 0.5f;
+        const double preMs = sync ? TinplateNote::ms(fParams[kParamNote], fBpm) : static_cast<double>(fParams[kParamPredelay]);
+        const double pre2Ms = sync ? TinplateNote::ms(fParams[kParamNote2], fBpm)
+                                   : static_cast<double>(fParams[kParamPredelay2]);
+        fPreA.target(static_cast<unsigned>(std::lround(preMs * 1e-3 * sr)), fPreMask, ramp, sr);
+        fPreB.target(static_cast<unsigned>(std::lround(std::fmax(pre2Ms, 0.0) * 1e-3 * sr)), fPreMask, ramp, sr);
     }
 
     // one sample of one of the plates in parallel (the current one, and the old one fading out)
-    inline void runLine(PlateLine& line, const bool stereo, const float x, const float xa, const float xb, const float t,
+    inline void runLine(PlateLine& line, const bool stereo, const Feed& in, const float t,
                         const bool fading, const float fade, float& pl, float& pr)
     {
         if (line.bandwidth.moving())
@@ -850,9 +1034,9 @@ private:
         const float decay = line.decay.next();
         const float send = line.send.next();
         if (stereo)
-            line.plate[fCur].processStereo(xa * send, xb * send, t, decay, &pl, &pr);
+            line.plate[fCur].processStereo(in.xa * send, in.xb * send, t, decay, &pl, &pr);
         else
-            line.plate[fCur].process(x * send, decay, &pl, &pr);
+            line.plate[fCur].process(in.x * send, decay, &pl, &pr);
         if (fading)
         {
             // the old plate: input closed, fading out, then emptied
@@ -879,6 +1063,37 @@ private:
         if (target == 0.0f && fDuckDb < 1e-3f)
             fDuckDb = 0.0f;
         return fDuckDb > 0.0f ? std::exp(-0.11512925f * fDuckDb) : 1.0f;
+    }
+
+    // gain of the gate for an input peak; empties the plates once it is closed (not frozen)
+    float gateGain(const float peak, const bool frozen)
+    {
+        if (fGateOn)
+        {
+            if (peak >= fGateThreshold)
+                fGateLeft = fGateHold;
+            else if (fGateLeft > 0)
+                --fGateLeft;
+        }
+        if (!fGateOn || fGateLeft > 0)
+        {
+            fGateGain = std::fmin(fGateGain + fGateUp, 1.0f);
+            fGateEmptied = false;
+        }
+        else if (fGateGain > 0.0f)
+            fGateGain = std::fmax(fGateGain - fGateDown, 0.0f);
+        else if (!fGateEmptied && !frozen && fInGain.cur == 1.0f)
+        {
+            // closed: the plates and the shimmer emptied (a clearing in progress ends)
+            for (PlateLine& line : fLines)
+            {
+                line.plate[0].activate();
+                line.plate[1].activate();
+            }
+            fFadeLeft = 0;
+            fGateEmptied = true;
+        }
+        return fGateGain;
     }
 
     // clear: state of the detection for one input peak; switches the plates at an attack
@@ -917,24 +1132,6 @@ private:
             fArmed = false;       // too slow for an attack
     }
 
-    // both channels delayed (pre-delay 0: the same samples)
-    void preDelay(const float l, const float r, float& dl, float& dr)
-    {
-        fPre[0][fPrePos] = l;
-        fPre[1][fPrePos] = r;
-        dl = fPre[0][(fPrePos - fPreCur) & fPreMask];
-        dr = fPre[1][(fPrePos - fPreCur) & fPreMask];
-        if (fPreFade > 0)
-        {
-            const float t = 1.0f - static_cast<float>(fPreFade) / fPreFadeLength;
-            dl += (fPre[0][(fPrePos - fPreNext) & fPreMask] - dl) * t;
-            dr += (fPre[1][(fPrePos - fPreNext) & fPreMask] - dr) * t;
-            if (--fPreFade == 0)
-                fPreCur = fPreNext;
-        }
-        fPrePos = (fPrePos + 1) & fPreMask;
-    }
-
     void resetState()
     {
         for (PlateLine& line : fLines)
@@ -949,6 +1146,12 @@ private:
         fInGain.reset(0.0f);
         fModulation.reset(0.0f);
         fSmooth.reset(0.0f);
+        fShape.reset(0.0f);
+        fShimmer.reset(0.0f);
+        fGateOn = false;
+        fGateGain = 1.0f;
+        fGateLeft = 0;
+        fGateEmptied = false;
         fWet.reset(0.0f);
         fDry.reset(0.0f);
         fWidth.reset(0.0f);
@@ -977,14 +1180,17 @@ private:
     PlateLine fLines[2];           // plates A and B in parallel; clear: plate[fCur] of each is current
     float fNormal = 1e-20f;        // NOISE_FLOOR of CAPS
     bool fRamp = false;
-    Ramp<float> fInGain, fModulation, fSmooth, fWet, fDry, fWidth, fStereo, fGain, fBypass;
+    Ramp<float> fInGain, fModulation, fSmooth, fShape, fShimmer, fWet, fDry, fWidth, fStereo, fGain, fBypass;
     Cut2 fLowCut, fHighCut, fMonoBass;   // mono bass: high-pass of the side signal
     std::vector<float> fPre[2];          // pre-delay of the left and right channels
     double fBpm = TinplateNote::kDefaultBpm;
     RecentPeak fRecentIn, fRecentWet, fRecentCut;
     unsigned fClears = 0;
-    unsigned fPreMask = 0, fPrePos = 0, fPreCur = 0, fPreNext = 0;
-    int fPreFade = 0, fPreFadeLength = 1;
+    unsigned fPreMask = 0, fPrePos = 0;
+    PreTap fPreA, fPreB;                 // reads of the pre-delay line: plate A, plate B
+    bool fGateOn = false, fGateEmptied = false;
+    float fGateGain = 1.0f, fGateThreshold = 0.0f, fGateUp = 1.0f, fGateDown = 1.0f;
+    int fGateLeft = 0, fGateHold = 1;
     float fMeterIn = 0.0f, fMeterWet = 0.0f, fMeterOut = 0.0f;
     float fDuckDepth = 0.0f, fDuckThresholdDb = 0.0f, fDuckThreshold = 1.0f, fDuckDb = 0.0f;
     float fDuckAttack = 0.0f, fDuckRelease = 0.0f;   // one-pole coefficients

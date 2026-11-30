@@ -33,7 +33,7 @@
 
 \title{\textcolor{steel}{\textbf{TINPLATE}} \textsf{REVERB}\\[4pt]
 \large Manuel d'utilisation et description de l'algorithme}
-\author{Version 1.4.0}
+\author{Version 1.5.0}
 \date{}
 
 \begin{document}
@@ -57,13 +57,16 @@ J. Audio Eng. Soc., 1997). Ce cœur est repris à l'identique, opération par op
 ajouts au neutre, la sortie est celle de l'original au bit près (section~\ref{sec:identite}).
 
 Autour de ce cœur, Tinplate ajoute ce qui manque pour un usage courant : une seconde plaque en
-parallèle (réglages propres, part de l'entrée réglée par Split), pré-retard (libre ou
-calé sur le tempo), taille de la plaque, modulation réglable, coupe-bas et coupe-haut sur la
-réverbération, largeur stéréo, entrée stéréo et grave mono en option, gel (\emph{Freeze}),
-\emph{ducking} (la réverbération s'efface pendant que l'entrée joue), vidage de la plaque à
-chaque nouvelle attaque (\emph{Clear}), queue jusqu'à 10\,s, gain de sortie, lissage des
-réglages, affichage du temps de réverbération réel, historique des niveaux, préréglages,
-tirage au hasard (RANDOM), comparaison A/B.
+parallèle (réglages et pré-retard propres, part de l'entrée réglée par Split), pré-retard (libre
+ou calé sur le tempo), taille de la plaque, modulation réglable (sinusoïde ou dérive aléatoire,
+\emph{Drift}), fin de queue lissée (\emph{Smooth}), \emph{shimmer} (la queue monte ou descend
+d'un intervalle à chaque tour), coupe-bas et coupe-haut sur la réverbération, largeur stéréo,
+entrée stéréo et grave mono, gel (\emph{Freeze}), \emph{ducking} (la réverbération s'efface
+pendant que l'entrée joue), porte (\emph{Gate}, la réverbération coupée net après les coups),
+vidage de la plaque à chaque nouvelle attaque (\emph{Clear}), queue jusqu'à 10\,s, gain de
+sortie, lissage des réglages, affichage du temps de réverbération réel, historique des niveaux,
+préréglages, tirage au hasard (RANDOM), comparaison A/B, et deux modes : \ctl{SIMPLE} (une
+plaque et l'essentiel) et \ctl{ADVANCED} (tout).
 
 \paragraph{Formats.} VST3 et CLAP pour Windows 64 bits ; VST3, CLAP et LV2 pour Linux. Le greffon
 est stéréo (deux entrées, deux sorties) ; sa latence est nulle.
@@ -74,7 +77,7 @@ l'adaptation aux formats reposent sur DPF (licence ISC).
 % ==============================================================================================
 \section{Installation}
 
-\paragraph{Windows.} Lancer \texttt{Tinplate-Reverb-1.4.0-setup.exe} : il installe le VST3
+\paragraph{Windows.} Lancer \texttt{Tinplate-Reverb-1.5.0-setup.exe} : il installe le VST3
 (obligatoire) et, si on les coche, le CLAP et les manuels (français et anglais), puis ajoute
 un désinstalleur (\og Programmes et fonctionnalités\fg). À la main, copier :
 \begin{itemize}
@@ -96,40 +99,49 @@ les préréglages de l'utilisateur (section~\ref{sec:fichiers}).
 \item \textbf{En insert} sur une piste : le préréglage \ctl{Default} est chargé (Reverb $-16$\dB,
   Dry $-1{,}5$\dB, réverbération d'environ 1,9\,s à 500\,Hz). \textbf{En départ auxiliaire} : choisir
   \ctl{Send (100 \% wet)}, qui ne rend que la réverbération.
+\item Pour commencer simplement, choisir \ctl{SIMPLE} dans l'en-tête : la fenêtre ne garde qu'une
+  plaque, sa boucle, la tonalité et le mélange.
 \item Régler la longueur avec \ctl{TAIL} ; la valeur en secondes s'affiche sous le bouton et
-  en bas de la section 2.
+  au bout de la ligne de la plaque.
 \item Assombrir ou éclaircir avec \ctl{DAMPING} (aigus qui meurent plus vite dans la queue) et
   \ctl{BANDWIDTH} (aigus qui entrent dans la plaque).
 \item Éloigner la réverbération du son direct avec \ctl{PRE-DELAY} (20 à 40\,ms sur une voix ;
   \ctl{SYNC} le cale sur le tempo) ;
   nettoyer le grave du mixage avec \ctl{LOW CUT} ; adoucir l'aigu de la queue avec
-  \ctl{HIGH CUT}.
-\item Doser avec les faders \ctl{DRY} (son direct) et \ctl{REVERB} (réverbération seule). \ctl{FREEZE} tient la réverbération indéfiniment.
-\item Pour une réverbération plus riche, tourner \ctl{SPLIT} (section 1) vers B : une partie de
-  l'entrée passe dans la plaque B, réglée sur la seconde ligne de la section 2 (par exemple plus
-  grande et plus sombre que A). \ctl{RANDOM} tire un son au hasard ; \ctl{A | B} pour comparer.
-\item Pour une réverbération qui laisse la voix lisible, monter \ctl{DUCK} (section 4) : la
+  \ctl{HIGH CUT} (section TONE \& WIDTH).
+\item Doser avec les faders \ctl{DRY} (son direct) et \ctl{REVERB} (réverbération seule) de la
+  section MIX. \ctl{FREEZE} (section LOOP) tient la réverbération indéfiniment.
+\item En mode \ctl{ADVANCED}, pour une réverbération plus riche, tourner \ctl{SPLIT} (section 1)
+  vers B : une partie de l'entrée passe dans la plaque B, réglée sur la seconde ligne de la
+  section 2 (par exemple plus grande et plus sombre que A), avec son propre \ctl{PRE-DELAY B}.
+  \ctl{RANDOM} tire un son au hasard ; \ctl{A | B} pour comparer.
+\item Pour une réverbération qui laisse la voix lisible, monter \ctl{DUCK} (section 6) : la
   réverbération baisse pendant le chant et revient dans les silences.
 \item Pour que chaque nouveau coup (accord, frappe) parte dans une réverbération propre,
-  allumer \ctl{CLEAR} (section 5). L'historique (section 6) montre l'entrée et les seuils pour
-  régler ces deux sections à l'œil.
+  allumer \ctl{CLEAR} (section 4) ; pour une réverbération coupée net après chaque coup (caisse
+  claire des années 80), \ctl{GATE} (section 7). L'historique (section 9) montre l'entrée et les
+  seuils pour régler ces sections à l'œil.
+\item Une nappe qui monte d'octave en octave : \ctl{SHIMMER} (section 3).
 \item Une source stéréo (piano, guitare enregistrée en stéréo) : \ctl{STEREO} (section 1) ;
-  un grave plus ferme : \ctl{MONO BASS} (section 3).
+  un grave plus ferme : \ctl{MONO BASS} (section 5).
 \end{enumerate}
 
 % ==============================================================================================
 \section{L'interface}
 
-La fenêtre (900 × 918 points, redimensionnable en gardant ses proportions, nette sur les écrans à
-haute densité) se lit de gauche à droite dans l'ordre du signal : trois sections numérotées
-reliées par des flèches, puis les sections symétriques \ctl{DUCKING} (4) et \ctl{CLEAR} (5),
-l'historique
-\ctl{HISTORY} (6) et le graphique du temps de réverbération en bas. Chaque élément a une
-bulle d'aide au survol ; pour un bouton, son titre donne la valeur détaillée.
+La fenêtre (900 × 888 points en mode avancé, 900 × 510 en mode simple, redimensionnable en
+gardant ses proportions, nette sur les écrans à haute densité) se lit dans l'ordre du signal. En
+haut, ce qui fait la réverbération, de gauche à droite et reliées par des flèches :
+\ctl{INPUT} (1), \ctl{PLATES} (2) et \ctl{LOOP} (3). Dessous, ce qui la façonne : \ctl{CLEAR}
+(4) et \ctl{TONE \& WIDTH} (5), \ctl{DUCKING} (6) et \ctl{GATE} (7), et à droite, sur ces deux
+rangées, le mélange \ctl{MIX} (8). Puis l'historique \ctl{HISTORY} (9) et le graphique du temps
+de réverbération. Chaque élément a une bulle d'aide au survol ; pour un bouton, son titre donne
+la valeur détaillée.
 
 \begin{center}
 \includegraphics[width=0.8\textwidth]{capture_interface_tin.png}\\[2pt]
-\small Thème clair \ctl{TIN}, préréglage Two plates ; Sync, entrée stéréo, Mono bass et Clear allumés.
+\small Thème clair \ctl{TIN}, mode avancé, préréglage Two plates ; Sync, entrée stéréo, Mono
+bass, Clear, Drift, Gate et Shimmer allumés.
 \end{center}
 
 \subsection{En-tête}
@@ -143,62 +155,86 @@ bulle d'aide au survol ; pour un bouton, son titre donne la valeur détaillée.
   (le jeu quitté est gardé, l'autre est rechargé ; à la première visite, B part d'une copie de
   A). \ctl{A>B} (ou \ctl{B>A}) copie le jeu courant dans l'autre. Les deux jeux sont
   enregistrés avec le projet.
+\item[SIMPLE | ADVANCED.] Le mode : \ctl{SIMPLE} ne montre que la plaque A, sa boucle (sans
+  shimmer), la tonalité, la largeur et le mélange ; la plaque B, Clear, le ducking, le gate et le
+  shimmer sont alors \emph{coupés} (pas seulement cachés), leurs réglages gardés pour le retour en
+  \ctl{ADVANCED}. La fenêtre change de hauteur. Le mode est enregistré avec le projet ; charger un
+  préréglage qui se sert d'une fonction avancée passe en \ctl{ADVANCED}. Détails en
+  section~\ref{sec:mode}.
 \item[SLATE | TIN.] Thème sombre ou clair (gris légèrement vert), sans effet sur le son ; c'est une préférence de
   l'ordinateur, commune à toutes les instances et à tous les projets.
 \item[RANDOM.] Tire au hasard les réglages qui font le son, chacun sur toute la course de son
   bouton (logarithmique compris) : Bandwidth, Tail, Damping et Size des deux plaques, Split,
-  Depth, Rate, Smooth, Pre-delay, Low cut, High cut, Width, Mono bass. Les niveaux (Dry, Reverb, Output,
-  Link, Mix), le ducking, Clear, Sync, Stereo input, Freeze et Bypass sont gardés. Le résultat
+  Depth, Rate, Smooth, les deux Pre-delay, Low cut, High cut, Width, Mono bass (en mode simple,
+  ni Split ni la plaque B). Les niveaux (Dry, Reverb, Output, Link, Mix), le ducking, Clear, le
+  gate, le shimmer, Drift, Sync, Stereo input, Freeze et Bypass sont gardés. Le résultat
   s'affiche comme le préréglage \og Random\fg ; A | B permet de le comparer au réglage précédent.
 \item[ACTIVE / BYPASSED.] Le Bypass déclaré à l'hôte (section~\ref{sec:lissage}).
 \end{description}
 
 \subsection{Section 1 : INPUT}
-\ctl{PRE-DELAY} et \ctl{SPLIT} : quand et dans quelle plaque entre le signal. Le petit bouton
-\ctl{SYNC}, sous Pre-delay, cale le pré-retard sur le tempo de l'hôte : le bouton Pre-delay
-choisit alors une valeur de note (1/64 à 1/4, pointée \og D\fg{} ou en triolet \og T\fg).
-Split règle la part de l'entrée envoyée à chaque plaque ; les pastilles \ctl{A} et \ctl{B} aux
-bouts de son arc s'éteignent quand leur plaque ne reçoit rien. Le petit bouton \ctl{STEREO},
-sous Split, fait entrer chaque canal dans sa moitié de chaque plaque (entrée stéréo).
+Trois boutons de même taille, l'un sous l'autre : \ctl{PRE-DELAY A} et \ctl{PRE-DELAY B}
+(quand chaque plaque reçoit le signal) et \ctl{SPLIT} (dans quelle plaque). Le petit bouton
+\ctl{SYNC}, entre les deux pré-retards, les cale tous deux sur le tempo de l'hôte : chacun choisit
+alors sa valeur de note (1/64 à 1/4, pointée \og D\fg{} ou en triolet \og T\fg). Pre-delay B est
+grisé quand la plaque B ne reçoit rien. Split règle la part de l'entrée envoyée à chaque plaque ;
+les pastilles \ctl{A} et \ctl{B} aux bouts de son arc s'éteignent quand leur plaque ne reçoit
+rien. Le petit bouton \ctl{STEREO}, à droite de Split, fait entrer chaque canal dans sa moitié de
+chaque plaque (entrée stéréo).
 
-\subsection{Section 2 : PLATE}
+\subsection{Section 2 : PLATES}
 Une ligne par plaque, marquée de sa pastille, \ctl{A} en laiton et \ctl{B} en cuivre :
 \ctl{BANDWIDTH} et \ctl{DAMPING} (sous eux, la fréquence à $-3$\dB{} de leur filtre à la
 fréquence d'échantillonnage courante, \og open\fg{} quand il reste au-dessus de $-3$\dB{}
 jusqu'à la fréquence de Nyquist), \ctl{TAIL} (sous lui, le temps de réverbération à 500\,Hz)
-et \ctl{SIZE} (taille de la plaque). La ligne d'une plaque qui ne reçoit rien (Split à 0 ou
-100\,\%) est grisée. Dessous, communs aux deux plaques, \ctl{DEPTH} et \ctl{RATE} (profondeur et
-vitesse de la modulation) et \ctl{SMOOTH} (fin de queue lissée) ; Tail, Damping, Depth et Rate sont grisés pendant le gel, où ils
-n'agissent plus. À droite, le temps de réverbération (RT60) à 500\,Hz de chaque plaque, dans sa
-couleur (\og infinite\fg{} pendant le gel).
+et \ctl{SIZE} (taille de la plaque) ; au bout de la ligne, le temps de réverbération (RT60) à
+500\,Hz de la plaque, dans sa couleur (\og infinite\fg{} pendant le gel). La ligne d'une plaque
+qui ne reçoit rien (Split à 0 ou 100\,\%) est grisée ; Tail et Damping sont grisés pendant le
+gel, où ils n'agissent plus.
 
-\subsection{Section 3 : OUTPUT}
-Quatre petits boutons en carré : \ctl{WIDTH} et \ctl{MONO BASS} (largeur), \ctl{LOW CUT} et
-\ctl{HIGH CUT} (tonalité) ; puis trois faders : \ctl{DRY} (niveau du son direct),
-\ctl{REVERB} (niveau de la réverbération seule) et \ctl{OUTPUT} (gain de la sortie). Les deux
-premiers vont de \og off\fg{} (en bas) à $+6$\dB, avec l'échelle à leur gauche (0\dB{} aux
-quatre cinquièmes de la course) ; Output va de $-24$ à $+12$\dB. La petite chaîne au-dessus de
-Dry et Reverb les lie (chaîne entière, dorée) ou les délie (chaîne brisée) : voir Dry, Reverb
-(section~\ref{sec:reglages}). Un fader suit la souris
-(\textsf{Maj} : quatre fois plus fin) et se manie pour le reste comme un bouton. Sous les
-quatre petits boutons, \ctl{FREEZE} gèle la réverbération (voyant allumé ;
-section~\ref{sec:freeze}). Puis trois vu-mètres de crête, avec leur échelle en dBFS : \ctl{IN} (entrée), \ctl{REVERB} (réverbération seule, après Low cut, High cut,
-Mono bass, Width et ducking, avant son fader), \ctl{OUT} (sortie), en dBFS ; après une crête, l'affichage redescend avec une constante de temps de 0,25\,s.
+\subsection{Section 3 : LOOP}
+Ce qui agit dans la boucle des deux plaques : \ctl{DEPTH} et \ctl{RATE} (profondeur et vitesse
+de la modulation) et le petit bouton \ctl{DRIFT} (dérive aléatoire au lieu de la sinusoïde) ;
+\ctl{SMOOTH} (fin de queue lissée), \ctl{SHIMMER} (part transposée à chaque tour) et
+\ctl{INTERVAL} (la transposition, grisée tant que Shimmer est à 0) ; en bas, \ctl{FREEZE} gèle
+la réverbération (voyant allumé ; section~\ref{sec:freeze}). Depth, Rate, Drift et Shimmer sont
+grisés pendant le gel, où ils n'agissent plus.
 
-\subsection{Section 4 : DUCKING}
+\subsection{Section 4 : CLEAR}
+Le petit bouton \ctl{CLEAR} dans la ligne du titre (éteint par défaut) et \ctl{FLOOR},
+\ctl{TRIGGER}, \ctl{FADE}, \ctl{WINDOW}, grisés tant qu'il est éteint. À droite du bouton, l'état
+de la détection : \og waiting\fg{} (l'entrée n'est pas encore passée sous Floor, ou l'ancienne
+réverbération finit son fondu), \og ARMED\fg{} (la prochaine attaque videra la plaque),
+\og CLEARED\fg{} (allumé 0,2\,s à chaque vidage).
+
+\subsection{Section 5 : TONE \& WIDTH}
+Quatre boutons sur la réverbération seule : \ctl{LOW CUT} et \ctl{HIGH CUT} (tonalité),
+\ctl{WIDTH} et \ctl{MONO BASS} (largeur).
+
+\subsection{Section 6 : DUCKING}
 \ctl{DUCK} (profondeur), \ctl{THRESHOLD}, \ctl{ATTACK}, \ctl{RELEASE} ; les trois derniers
-sont grisés tant que Duck est à 0 (\og off\fg), puisqu'ils n'agissent pas. En haut, le
-vu-mètre \ctl{CUT} montre de combien la réverbération est baissée en ce moment (0 à 30\dB).
+sont grisés tant que Duck est à 0 (\og off\fg), puisqu'ils n'agissent pas. Dans la ligne du
+titre, le vu-mètre \ctl{CUT} montre de combien la réverbération est baissée en ce moment (0 à
+30\dB).
 
-\subsection{Section 5 : CLEAR}
-Le petit bouton \ctl{CLEAR} en haut à droite (éteint par défaut ; à la place du vu-mètre
-\ctl{CUT} de la section 4) et \ctl{FLOOR}, \ctl{TRIGGER}, \ctl{FADE}, \ctl{WINDOW}, grisés
-tant qu'il est éteint. À droite du bouton, l'état de la détection : \og waiting\fg{} (l'entrée
-n'est pas encore passée sous Floor, ou l'ancienne réverbération finit son fondu),
-\og ARMED\fg{} (la prochaine attaque videra la plaque), \og CLEARED\fg{} (allumé 0,2\,s à
-chaque vidage).
+\subsection{Section 7 : GATE}
+Le petit bouton \ctl{GATE} dans la ligne du titre (éteint par défaut), l'état de la porte à sa
+droite (\og OPEN\fg, \og closing\fg{} pendant le fondu, \og CLOSED\fg), et \ctl{THRESHOLD},
+\ctl{HOLD}, \ctl{FADE}, grisés tant qu'il est éteint.
 
-\subsection{Section 6 : HISTORY}
+\subsection{Section 8 : MIX}
+Trois faders : \ctl{DRY} (niveau du son direct), \ctl{REVERB} (niveau de la réverbération seule)
+et \ctl{OUTPUT} (gain de la sortie). Les deux premiers vont de \og off\fg{} (en bas) à
+$+6$\dB, avec l'échelle à leur gauche (0\dB{} aux quatre cinquièmes de la course) ; Output va de
+$-24$ à $+12$\dB. La petite chaîne au-dessus de Dry et Reverb les lie (chaîne entière, dorée) ou
+les délie (chaîne brisée) : voir Dry, Reverb (section~\ref{sec:reglages}). Un fader suit la
+souris (\textsf{Maj} : quatre fois plus fin) et se manie pour le reste comme un bouton. À droite,
+trois vu-mètres de crête verticaux, avec leur échelle en dBFS : \ctl{IN} (entrée), \ctl{REV}
+(réverbération seule, après Low cut, High cut, Mono bass, Width, ducking et gate, avant son
+fader), \ctl{OUT} (sortie) ; après une crête, l'affichage redescend avec une constante de temps
+de 0,25\,s ; la valeur s'affiche dans la bulle d'aide.
+
+\subsection{Section 9 : HISTORY}
 Les dernières secondes (3, 7 ou 30, au choix sous la légende), en dBFS de 0 à $-80$ :
 \begin{itemize}
 \item en acier, la crête de l'\textbf{entrée} ; en laiton, celle de la \textbf{réverbération}
@@ -207,7 +243,8 @@ Les dernières secondes (3, 7 ou 30, au choix sous la légende), en dBFS de 0 à
   échelle) ;
 \item en traits verticaux dorés, les \textbf{vidages} de Clear ;
 \item en tirets, les seuils en service : \ctl{THRESHOLD} (à gauche) quand Duck n'est pas nul,
-  \ctl{FLOOR} et \ctl{TRIGGER} (à droite) quand Clear est allumé.
+  \ctl{GATE} (à gauche) quand le gate est allumé, \ctl{FLOOR} et \ctl{TRIGGER} (à droite) quand
+  Clear est allumé.
 \end{itemize}
 On règle ainsi Threshold sur les passages joués, Floor au-dessus du bruit des silences et
 Trigger sous les attaques, en voyant la courbe d'entrée. Chaque point est la crête des
@@ -226,6 +263,21 @@ En bas, sur une échelle de fréquences de 20\,Hz à 20\,kHz (ou à la fréquenc
   High cut.
 \end{itemize}
 
+\subsection{Mode simple}\label{sec:mode}
+\begin{center}
+\includegraphics[width=0.8\textwidth]{capture_interface_simple.png}\\[2pt]
+\small Mode \ctl{SIMPLE}, thème sombre \ctl{SLATE}, préréglage Default.
+\end{center}
+En mode simple, la fenêtre (900 × 510) ne garde que \ctl{INPUT} (Pre-delay, SYNC, STEREO),
+\ctl{PLATE} (la plaque A), \ctl{LOOP} (Depth, Rate, Smooth, DRIFT, FREEZE), \ctl{TONE \& WIDTH},
+\ctl{MIX} et le graphique du temps de réverbération. Le greffon calcule alors comme si Split,
+Duck, Clear, Gate et Shimmer étaient à zéro, quels que soient leurs réglages, qui sont gardés et
+reviennent en mode avancé. Le passage d'un mode à l'autre se fait sans clic (mêmes rampes que les
+réglages eux-mêmes). Le mode n'est ni dans les préréglages ni dans les jeux A/B : c'est un
+réglage du projet (paramètre caché \texttt{advanced}, non automatisable ; défaut : avancé, pour
+qu'un projet de la version 1.4.0 garde son son). Charger un préréglage qui se sert de Split, du
+ducking, de Clear, du gate ou du shimmer passe en mode avancé.
+
 \subsection{Manipuler les boutons}
 \begin{itemize}
 \item glisser verticalement ; \textsf{Maj} pour un réglage fin ;
@@ -233,7 +285,8 @@ En bas, sur une échelle de fréquences de 20\,Hz à 20\,kHz (ou à la fréquenc
 \item double-clic ou \textsf{Ctrl}+clic : valeur par défaut ;
 \item clic droit : saisie de la valeur au clavier (\textsf{Entrée} valide, \textsf{Échap}
   annule ; la virgule est acceptée comme séparateur décimal) ; une valeur de note (Pre-delay
-  calé sur le tempo) se choisit au bouton ou à la molette, un cran par valeur.
+  calé sur le tempo) ou un intervalle (Interval) se choisit au bouton ou à la molette, un cran
+  par valeur.
 \end{itemize}
 
 % ==============================================================================================
@@ -245,9 +298,10 @@ En bas, sur une échelle de fréquences de 20\,Hz à 20\,kHz (ou à la fréquenc
 \toprule
 Réglage & Plage & Défaut & Rôle \\
 \midrule
-Pre-delay & 0--250\,ms & 0\,ms & retard avant la plaque \\
-Sync & oui/non & non & Pre-delay calé sur le tempo de l'hôte \\
-Note & 1/64--1/4 & 1/16 & Pre-delay calé : valeur de note (pointée, triolet) \\
+Pre-delay & 0--250\,ms & 0\,ms & retard avant la plaque A \\
+Pre-delay B & 0--250\,ms & 0\,ms & retard avant la plaque B \\
+Sync & oui/non & non & les deux Pre-delay calés sur le tempo de l'hôte \\
+Note, Note B & 1/64--1/4 & 1/16 & Pre-delay calés : valeurs de note (pointée, triolet) \\
 Split & 0--100\,\% & 0\,\% & part de l'entrée envoyée à la plaque B (0 : A seule) \\
 Bandwidth & 0--1 & 0,5 & plaque A : passe-bas d'entrée (original) \\
 Tail & 0--1,16 & 0,5 & plaque A : longueur de la réverbération (original jusqu'à 1) \\
@@ -259,7 +313,10 @@ Damping B & 0--1 & 0,75 & plaque B : passe-bas dans la boucle \\
 Size B & 50--200\,\% & 150\,\% & plaque B : taille \\
 Depth & 0--200\,\% & 100\,\% & profondeur de la modulation (100\,\% : l'original) \\
 Rate & 0,1--5\,Hz & 1,2\,Hz & vitesse de la modulation (1,2\,Hz : l'original) \\
+Drift & oui/non & non & modulation aléatoire lissée au lieu de la sinusoïde \\
 Smooth & 0--100\,\% & 0\,\% & fin de queue sans battements (0 : l'original) \\
+Shimmer & 0--100\,\% & 0 (off) & part du retour de la boucle transposée à chaque tour \\
+Interval & $-12$ à $+24$ & $+12$ & transposition du shimmer, en demi-tons \\
 Freeze & oui/non & non & réverbération tenue sans fin \\
 Dry & off--+6\dB & 0\dB & niveau du son direct \\
 Link & oui/non & non & Dry et Reverb liés comme le Blend de l'original \\
@@ -280,6 +337,11 @@ Floor & $-80$--$-20$\dBFS & $-50$\dBFS & niveau sous lequel la détection s'arme
 Trigger & $-60$--0\dBFS & $-20$\dBFS & niveau d'une attaque \\
 Fade & 10--500\,ms & 60\,ms & fondu de l'ancienne réverbération \\
 Window & 1--200\,ms & 20\,ms & durée maximale de la montée d'une attaque \\
+Gate & oui/non & non & réverbération coupée après la fin du jeu \\
+Gate threshold & $-60$--0\dBFS & $-30$\dBFS & niveau d'entrée qui ouvre la porte \\
+Hold & 10--2000\,ms & 250\,ms & durée d'ouverture après le passage sous le seuil \\
+Gate fade & 5--1000\,ms & 60\,ms & fondu de fermeture \\
+Mode & simple/avancé & avancé & plaque B, Clear, ducking, gate, shimmer coupés en simple \\
 Bypass & oui/non & non & entrée non traitée, fondu de 10\,ms \\
 \bottomrule
 \end{tabularx}
@@ -293,8 +355,13 @@ son direct, qui reste plus lisible (voix, caisse claire). Le son sec n'est pas r
 changement passe de l'ancien retard au nouveau par un fondu enchaîné de 30\,ms : pas de
 glissement de hauteur ni de clic.
 
-\paragraph{Sync, Note.} Avec \ctl{SYNC}, le pré-retard est une valeur de note au tempo de
-l'hôte : de 1/64 à 1/4, avec les valeurs pointées (D, une fois et demie) et en triolet (T, deux
+\paragraph{Pre-delay B.} Le pré-retard de la plaque B, indépendant de celui de A, avec le même
+bouton : avec Split, une plaque peut partir tout de suite et l'autre plus tard (réverbération en
+deux temps, préréglage Two-stage plate). Égal à celui de A, la plaque B reçoit exactement les
+mêmes échantillons. Même fondu de 30\,ms.
+
+\paragraph{Sync, Note.} Avec \ctl{SYNC}, chaque pré-retard est une valeur de note au tempo de
+l'hôte (une par plaque) : de 1/64 à 1/4, avec les valeurs pointées (D, une fois et demie) et en triolet (T, deux
 tiers), rangées par durée. À 120\,BPM, 1/16 vaut 125\,ms et 1/8 pointée 375\,ms. Sans tempo de
 l'hôte, le greffon prend 120\,BPM. Le retard est borné à 2\,s (une noire à 30\,BPM). Un
 changement de tempo ou de note passe par le même fondu de 30\,ms. Le réglage Pre-delay en
@@ -348,6 +415,11 @@ l'original, 100\,\% et 1,2\,Hz, le son est celui de l'original au bit près. Un 
 de vitesse garde la phase de l'oscillateur : pas de clic. Le temps de réverbération affiché est
 mesuré à Depth 100\,\% : à Depth 0, l'aigu tient un peu plus longtemps.
 
+\paragraph{Drift.} Remplace la sinusoïde de la modulation par une courbe aléatoire lissée, de
+même ampleur (Depth) et de même vitesse (Rate) : la queue bouge toujours, mais sans vibrato
+régulier, ce qui s'entend surtout sur les queues longues et claires. Le passage de l'un à l'autre
+se fait par un fondu de 0,2\,s. Le temps de réverbération ne change pas.
+
 \paragraph{Smooth.} À la fin d'une longue réverbération, la plaque de l'original laisse entendre
 des vaguelettes de volume régulières, une trentaine par seconde (battements à 11 et 33\,Hz),
 d'autant plus nettes que la queue est sombre et que l'on écoute loin dans la queue. Smooth les
@@ -358,6 +430,15 @@ sous $-50$\dB{} la queue s'éteint un peu plus vite (les fréquences qui traîna
 plus). Le
 réglage agit surtout au-dessus de 50\,\%. À 0 (défaut), le son est celui de l'original au bit
 près. Commun aux deux plaques ; un changement passe en 20\,ms.
+
+\paragraph{Shimmer, Interval.} À chaque tour de la boucle, une part de ce qui revient est
+transposée de l'intervalle choisi ($-12$, $+5$, $+7$, $+12$, $+19$ ou $+24$ demi-tons) : la queue
+s'élève (ou descend) d'intervalle en intervalle, comme un chœur, jusqu'à ce que Bandwidth et
+Damping l'effacent. Le réglage dose cette part à puissance constante. Plus il y en a, plus la
+queue sort tôt de la bande, donc plus elle est courte ; un Damping bas et un Bandwidth haut la
+laissent monter plus loin. À 0 (défaut), rien n'est calculé et le son est celui de l'original au
+bit près. Coupé pendant le gel (la queue gelée garde sa hauteur). Commun aux deux plaques ; un
+changement passe en 20\,ms ; section~\ref{sec:shimmer}.
 
 \paragraph{Damping.} Passe-bas du premier ordre dans la boucle : à chaque tour, les aigus perdent
 un peu plus que les graves, si bien qu'ils s'éteignent plus tôt (son plus sombre, plus
@@ -441,6 +522,15 @@ plus lente (crescendo, fondu d'entrée) ne vide pas la plaque. Après un vidage,
 qu'une fois le fondu fini et l'entrée repassée sous Floor. Pendant le gel (Freeze), rien n'est
 vidé : le son gelé est gardé. Éteint, Clear ne change rien au son.
 
+\paragraph{Gate, Gate threshold, Hold, Gate fade.} La porte coupe la réverbération quand
+l'entrée cesse de jouer : elle reste ouverte tant que la crête de l'entrée dépasse son seuil
+(Gate threshold, propre à la porte), puis encore Hold millisecondes, et se ferme en Gate fade
+millisecondes ; une fois fermée, les plaques sont vidées, si bien que le coup suivant part dans
+une réverbération propre. Elle se rouvre en 2\,ms. C'est la réverbération \og à porte\fg{} des
+batteries des années 80 : une queue dense et longue (Tail haut) coupée net (Hold 150 à 300\,ms,
+Fade court). Pendant le gel, la porte agit sur le niveau mais ne vide rien. Éteinte (défaut), la
+sortie est exactement celle sans porte.
+
 \paragraph{Floor, Trigger, Fade, Window.} Floor doit être au-dessus du bruit des silences entre
 les notes (la réverbération n'entre pas dans la détection : seul compte le signal d'entrée),
 Trigger sous le niveau des attaques. Window court (5 à 20\,ms) : seules les attaques franches
@@ -471,6 +561,9 @@ Piano (clear)     & 0,80 & 0,70 & 0,45 & \multicolumn{2}{c}{Mix 0,30} & 15 & 80 
 Snare (clear)     & 0,95 & 0,50 & 0,25 & \multicolumn{2}{c}{Mix 0,25} & 1/32 & 200 & 130 & off & 1,6 \\
 Guitar (stereo)   & 0,80 & 0,60 & 0,40 & \multicolumn{2}{c}{Mix 0,28} & 20 & 120 & 140 & off & 2,3 \\
 Two plates        & 0,90 & 0,35 & 0,25 & $-16{,}0$ & $-1{,}5$ & 15 & 100 & 120 & off & 1,1 \\
+Gated snare       & 0,95 & 0,75 & 0,25 & $-14{,}0$ & $-1{,}9$ & 0  & 200 & 130 & off & 2,5 \\
+Shimmer pad       & 0,90 & 0,95 & 0,20 & $-14{,}0$ & $-1{,}9$ & 40 & 150 & 150 & off & 6,3 \\
+Two-stage plate   & 0,90 & 0,30 & 0,30 & $-16{,}0$ & $-1{,}5$ & 10 & 100 & 120 & off & 1,1 \\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -478,15 +571,21 @@ Reverb et Dry en dB (le mélange de l'original à Blend 0,30, 0,25, 0,22\ldots),
 \%, Duck en dB, RT60 à 500\,Hz en secondes (à
 44,1\,kHz) ; Output à 0\dB{} partout, Freeze inactif, High cut off ; Threshold $-30$\dBFS{} et Attack
 10\,ms partout, Release 300\,ms (400\,ms pour Ducked vocal) ; Size 100\,\%, Clear, Link,
-Sync et les options éteints, sauf pour les quatre derniers. \textbf{Piano (clear)} : Size 120\,\%,
+Sync et les options éteints, sauf pour les sept derniers. \textbf{Piano (clear)} : Size 120\,\%,
 Link (Mix 0,30), Clear (Floor $-50$, Trigger $-20$\dBFS, Fade 120\,ms, Window 40\,ms), entrée
 stéréo. \textbf{Snare (clear)} : Size 90\,\%, Link (Mix 0,25), High cut 12\,kHz, Pre-delay calé
 sur une triple croche (1/32), Clear (Floor $-45$, Trigger $-15$\dBFS, Fade 40\,ms, Window
 10\,ms). \textbf{Guitar (stereo)} : Size 110\,\%, Depth 120\,\%, Rate 0,8\,Hz, Link (Mix 0,28),
 entrée stéréo, Mono bass 150\,Hz. \textbf{Two plates} : Split 50\,\%, plaque A petite et claire
 (Size 70\,\%, valeurs du tableau), plaque B grande et sombre (Bandwidth 0,60, Tail 0,75, Damping
-0,65, Size 170\,\% : 4,2\,s à 500\,Hz). Split vaut 0 dans les autres préréglages, où la plaque B
-reprend les réglages de A avec une taille 1,5 fois plus grande, prête à être ajoutée. \og Original (CAPS)\fg{} reproduit l'original au bit près. Ces
+0,65, Size 170\,\% : 4,2\,s à 500\,Hz). \textbf{Gated snare} : Size 90\,\%, High cut 12\,kHz,
+Gate (seuil $-35$\dBFS, Hold 220\,ms, Fade 40\,ms). \textbf{Shimmer pad} : Size 150\,\%,
+Depth 120\,\%, Rate 0,6\,Hz, Drift, Smooth 50\,\%, Mono bass 120\,Hz, Shimmer 40\,\% à $+12$.
+\textbf{Two-stage plate} : Split 50\,\%, plaque A petite (Size 80\,\%) à 10\,ms, plaque B longue
+(Bandwidth 0,70, Tail 0,80, Damping 0,55, Size 170\,\% : 4,7\,s) à 130\,ms, Drift, Smooth
+30\,\%. Smooth vaut aussi 50\,\% dans Dark and long, Bright and wide, Ducked vocal et Piano
+(clear), 0 dans les autres. Split vaut 0 dans les autres préréglages, où la plaque B reprend les réglages de A
+(pré-retard compris) avec une taille 1,5 fois plus grande, prête à être ajoutée. \og Original (CAPS)\fg{} reproduit l'original au bit près. Ces
 préréglages ont été réglés d'après les lois des réglages, pas à l'oreille. Ils sont aussi
 présentés à l'hôte (liste des programmes).
 
@@ -506,8 +605,8 @@ présentés à l'hôte (liste des programmes).
   L'hôte, lui, ne voit que les préréglages d'usine ; ses propres préréglages (par exemple
   \texttt{.vstpreset}) restent possibles et indépendants.
 \end{description}
-Freeze et Bypass, qui servent au jeu et à l'écoute, ne font partie d'aucun préréglage ni du jeu
-A/B.
+Freeze et Bypass, qui servent au jeu et à l'écoute, et le mode, qui est celui du projet, ne font
+partie d'aucun préréglage ni du jeu A/B.
 
 % ==============================================================================================
 \section{L'algorithme}
@@ -527,13 +626,13 @@ lui-même.
   core/.style={blk, fill=brass!15, draw=brass},
   arr/.style={-{Stealth[length=2mm]}, ink}]
 \node[blk] (in) {entrée\\$L, R$};
-\node[blk, right=of in] (pre) {Pre-delay};
+\node[blk, right=of in] (pre) {Pre-delay\\A, B};
 \node[blk, right=of pre] (sum) {$(L+R)/2$\\ou $L$, $R$};
 \node[blk, right=of sum] (frz) {× entrée\\(Freeze)};
 \node[core, right=of frz] (plate) {plaques A, B\\× cos, × sin\\(Split)};
 \node[blk, below=10mm of plate] (lc) {Low cut\\High cut};
 \node[blk, left=of lc] (wd) {Mono bass\\Width};
-\node[blk, left=of wd] (dk) {× gain\\Duck};
+\node[blk, left=of wd] (dk) {× Duck\\× Gate};
 \node[blk, left=of dk] (mix) {mélange\\Dry, Reverb};
 \node[blk, left=of mix] (out) {Output};
 \node[blk, left=of out] (byp) {Bypass\\(fondu)};
@@ -548,12 +647,14 @@ lui-même.
 \end{tikzpicture}
 \end{center}
 
-Le Pre-delay retarde les deux canaux. L'entrée est ensuite ramenée en mono, comme dans
+Les deux canaux sont écrits dans une même ligne de retard, lue deux fois : au Pre-delay de la
+plaque A et à celui de la plaque B (même retard : mêmes échantillons, une seule lecture). Chaque
+entrée est ensuite ramenée en mono, comme dans
 l'original, avec une constante de $\pm10^{-20}$ ($-400$\dB, signe alterné à chaque échantillon)
 qui tient la plaque hors des nombres dénormaux ; avec l'entrée stéréo, $L$ et $R$ entrent
-séparément (section~\ref{sec:stereo}). Ce signal entre dans la plaque A multiplié par
-$\cos(\pi/2 \cdot \mathrm{Split})$ et dans la plaque B multiplié par $\sin(\pi/2 \cdot
-\mathrm{Split})$ (gains exactement 1 et 0 aux deux bouts, rampe de 20\,ms) ; les sorties des deux
+séparément (section~\ref{sec:stereo}). Le signal de chaque plaque y entre multiplié par
+$\cos(\pi/2 \cdot \mathrm{Split})$ pour A et $\sin(\pi/2 \cdot \mathrm{Split})$ pour B (gains
+exactement 1 et 0 aux deux bouts, rampe de 20\,ms) ; les sorties des deux
 plaques sont additionnées en deux canaux, $w_L$ et $w_R$. Tout le reste est stéréo.
 
 \subsection{La plaque}\label{sec:plaque}
@@ -618,7 +719,12 @@ linéaire, décalé par une sinusoïde de 1,2\,Hz d'amplitude 0,4\,ms ($\pm 17$ 
 l'amplitude (0 à 2, mémoire réservée pour 2). Quand Rate change, l'oscillateur récursif
 ($y_n = 2\cos\omega\, y_{n-1} - y_{n-2}$) est réinitialisé à la nouvelle fréquence avec la
 phase qu'il avait, tirée de ses deux dernières valeurs ; Depth change en 200\,ms. Cette lente variation casse les résonances
-fixes de la boucle (son métallique, selon Dattorro) et donne à la queue son mouvement.
+fixes de la boucle (son métallique, selon Dattorro) et donne à la queue son mouvement. Avec
+Drift, chaque passe-tout modulé suit à la place une courbe aléatoire : un point tiré
+uniformément dans $[-1, 1]$ toutes les $1/(2\,\mathrm{Rate})$ secondes (aussi souvent que la
+sinusoïde atteint un extremum), raccordé au précédent par $3t^2 - 2t^3$ (pente continue) ; chaque
+passe-tout et chaque plaque a sa propre suite (générateur xorshift, relancé avec la plaque). Un
+changement mélange les deux courbes en 200\,ms.
 
 \paragraph{Sorties.} Chaque canal est la somme de six prises dans les retards et les passe-tout
 des deux moitiés, de signes alternés, multipliée par 0,6. Les prises des deux canaux étant
@@ -686,6 +792,21 @@ raie de 33\,Hz (et celles de 11 et 67\,Hz) est le battement entendu ; à 100\,\%
 qu'un grain sans hauteur.}
 \label{fig:smooth}
 \end{figure}
+
+\paragraph{Shimmer.}\label{sec:shimmer} Au point où chaque moitié reçoit le retour de l'autre,
+ce retour $r$ est remplacé par $\cos(\theta)\,r + g\,\sin(\theta)\,T(r)$, avec $\theta = \pi/2
+\cdot \mathrm{Shimmer}$ et $T$ un transposeur : un passe-haut du premier ordre à 120\,Hz, puis
+deux lectures d'une ligne de 80\,ms, à une demi-fenêtre l'une de l'autre, dont le retard varie de
+$(1 - \rho)$ échantillon par échantillon ($\rho$ le rapport des fréquences, 2 pour $+12$) et
+repart au bout de la fenêtre ; elles sont pondérées par $\sin^2$ et $\cos^2$ de la position dans
+la fenêtre (somme 1 ; chaque lecture est muette quand elle saute), avec interpolation linéaire.
+Sur un signal large, les deux lectures sont décorrélées et $T$ perd 1,25\dB : $g = 1/\sqrt{0{,}75}$
+le compense. \emph{Stabilité} : un tour envoie le contenu à la fréquence $f$ vers $f$ (part
+$\cos$) et vers $\rho f$ (part $\sin$) ; sur la chaîne $f, \rho f, \rho^2 f\ldots$ la boucle est
+triangulaire, de diagonale $\cos\theta \times \mathrm{decay} < 1$ : la queue s'éteint toujours,
+quel que soit $g$ (vérifié aux extrêmes, Tail 1,16, Damping 0, toutes parts et tous intervalles).
+Réinjecter plutôt la sortie transposée à l'entrée des plaques, essayé d'abord, s'entretenait seul
+dès Tail $\approx 0{,}85$ : écarté.
 
 \paragraph{Lois des réglages.} Ce sont celles de l'original (figure~\ref{fig:lois}), avec $p$ la
 valeur du bouton (Tail jusqu'à 1,16) :
@@ -819,6 +940,17 @@ réglages agissent tout de suite, sans rampe : le filtre lisse déjà la baisse.
 elle-même n'est pas touchée : seule sa sortie est baissée, si bien que la queue revient avec le
 niveau qu'elle aurait eu sans ducking.
 
+\subsection{Porte (Gate)}\label{sec:gate}
+
+À chaque échantillon, la crête de l'entrée $\max(|x_L|, |x_R|)$, avant les Pre-delay, est
+comparée au seuil de la porte : au-dessus, la porte est ouverte et le compte à rebours Hold
+recommence ; en dessous, il décompte. Ouverte, le gain de la porte monte vers 1 en 2\,ms ; Hold
+écoulé, il descend linéairement vers 0 en Gate fade millisecondes. Ce gain multiplie la
+réverbération après le ducking. Arrivé à 0, les plaques (et leurs transposeurs) sont vidées
+une fois, sauf pendant le gel, et un fondu de Clear en cours est arrêté. À la mise en marche, la
+porte est ouverte pour Hold. Éteinte et revenue à 1, elle n'est plus calculée : sortie au bit
+près. L'état est donné à l'interface (\texttt{meter\_gate}).
+
 \subsection{Vidage (Clear)}\label{sec:clear}
 
 Chaque plaque (A et B) est doublée : l'entrée va dans l'exemplaire courant, et les deux plaques
@@ -875,7 +1007,8 @@ Blend pendant la lecture produit un crépitement (saut de 0,76 sur une sinusoïd
 Dry et Reverb, largeur, Output, coefficients du Low cut et du High cut) va linéairement à sa nouvelle valeur en
 20\,ms, puis la prend exactement (même cas, Dry off et Reverb 0\dB{} d'un coup : saut de 0,025). Le Pre-delay change par fondu
 enchaîné de 30\,ms ; un nouveau changement attend la fin du fondu. L'entrée stéréo bascule par
-une rampe de 20\,ms (section~\ref{sec:stereo}).
+une rampe de 20\,ms (section~\ref{sec:stereo}), Shimmer en 20\,ms, Drift en 200\,ms. Le passage
+au mode simple passe par ces mêmes rampes (Split, Shimmer), la release du ducking et la porte.
 
 \paragraph{Bypass.} La sortie devient l'entrée, exactement, par un fondu de 10\,ms. La plaque
 continue de tourner pendant le Bypass.
@@ -886,7 +1019,8 @@ Le code de la plaque est une transcription de celui de CAPS 0.9.26 (classes \tex
 \texttt{Delay}, \texttt{LP1}, \texttt{Sine}) qui garde le type de chaque opération (échantillons
 en simple précision, certains produits et sommes en double). Avec Pre-delay 0, Low cut et High
 cut off,
-Width 100\,\%, Output 0\dB, Size et Depth 100\,\%, Rate 1,2\,Hz, Split 0, Duck 0, Clear, Freeze, Stereo input et Mono bass
+Width 100\,\%, Output 0\dB, Size et Depth 100\,\%, Rate 1,2\,Hz, Split 0, Duck 0, Smooth 0,
+Shimmer 0, Pre-delay B égal à Pre-delay, Clear, Gate, Drift, Freeze, Stereo input et Mono bass
 inactifs, pour n'importe
 quelles valeurs de Bandwidth, Damping et Tail (jusqu'à 1), la sortie est \textbf{celle de l'original au bit
 près} avec Link actif et Mix égal au Blend de l'original, pour tout dosage, réglages fixes ; de
@@ -944,6 +1078,16 @@ en sortie.
 \item[Deux plaques.] Split 30 à 50\,\% avec une plaque B plus grande (Size 150 à 200\,\%) et
   plus sombre que A : la plaque A donne l'attaque, B la traîne. Des tailles voisines mais
   différentes (100 et 130\,\%) épaississent la queue sans en changer le caractère.
+\item[Caisse claire à porte.] Gated snare : Tail long, Damping bas, Gate avec Hold 150 à
+  300\,ms et Fade 20 à 60\,ms ; régler le seuil sur l'historique, au-dessus de la repisse entre
+  les coups.
+\item[Nappe montante.] Shimmer pad : Shimmer 30 à 50\,\% à $+12$, Tail long, Damping bas ; Drift
+  et Smooth pour une queue sans vibrato ni battements. $+7$ ou $+19$ pour une couleur plus
+  étrange, $-12$ pour une queue qui s'assombrit.
+\item[Deux temps.] Two-stage plate : une petite plaque tout de suite, une grande 100 à 150\,ms
+  plus tard (Pre-delay B).
+\item[Rester simple.] Le mode \ctl{SIMPLE} pour un usage courant ; les fonctions avancées se
+  retrouvent intactes en repassant en \ctl{ADVANCED}.
 \item[Chercher un son.] RANDOM, puis A | B pour garder le meilleur ; les niveaux ne bougent pas.
 \item[Comparer deux réglages.] Régler A, copier vers B (\ctl{A>B}), modifier B, puis basculer A
   | B.
@@ -953,7 +1097,9 @@ en sortie.
 \section{Fichiers, projets et compatibilité}\label{sec:fichiers}
 
 \begin{description}
-\item[Avec le projet.] Tous les réglages et le jeu A/B inactif (état \texttt{ab}). Les réglages
+\item[Avec le projet.] Tous les réglages, le mode (paramètre caché \texttt{advanced}) et le jeu
+  A/B inactif (état \texttt{ab} ; un jeu enregistré par une version antérieure prend les
+  valeurs par défaut des réglages ajoutés depuis). Les réglages
   sont relus par leur nom : ajouter un réglage dans une version future ne casse pas un projet.
 \item[Sur l'ordinateur.] Le thème dans \texttt{tinplate.conf} (\texttt{theme=slate} ou
   \texttt{tin}) et vos préréglages dans \texttt{presets/}, un fichier \texttt{<nom>.preset}
@@ -969,7 +1115,9 @@ en sortie.
   \texttt{attack}, \texttt{release}, \texttt{clear}, \texttt{floor}, \texttt{trigger},
   \texttt{fade}, \texttt{window}, \texttt{stereo}, \texttt{monobass}, \texttt{sync},
   \texttt{note}, \texttt{split}, \texttt{bandwidth\_b}, \texttt{tail\_b}, \texttt{damping\_b},
-  \texttt{size\_b}), nombres avec un point décimal quelle que
+  \texttt{size\_b}, \texttt{smooth}, \texttt{predelay\_b}, \texttt{note\_b}, \texttt{drift},
+  \texttt{gate}, \texttt{gate\_threshold}, \texttt{hold}, \texttt{gate\_fade}, \texttt{shimmer},
+  \texttt{interval}), nombres avec un point décimal quelle que
   soit la langue du système. Une clé absente prend sa valeur par défaut, une valeur hors bornes
   est ramenée dans les bornes, une ligne inconnue est ignorée. Copier le fichier suffit à
   partager un préréglage.
@@ -994,6 +1142,10 @@ en sortie.
   revient vers le centre (structure de la plaque).
 \item Le pré-retard calé sur le tempo suit le tempo donné par l'hôte au début de chaque bloc ;
   sans tempo de l'hôte, 120\,BPM.
+\item Le changement de mode change la hauteur de la fenêtre : certains hôtes suivent mal un
+  greffon qui demande une autre taille.
+\item Plus de shimmer donne une queue plus courte ; le temps de réverbération affiché ne tient pas
+  compte du shimmer.
 \end{itemize}
 
 % ==============================================================================================

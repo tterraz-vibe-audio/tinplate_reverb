@@ -17,7 +17,12 @@
  *   ducking  music, Duck 12 dB (detector and gain at every sample);
  *   options  music, stereo input on (two sets of input filters) and mono bass 150 Hz;
  *   two      music, Split 50 %: both plates in parallel;
- *   smooth   music, Smooth 100 % (the short allpasses of the tank are computed at any Smooth).
+ *   smooth   music, Smooth 100 % (the short allpasses of the tank are computed at any Smooth);
+ *   preb     music, Split 50 % and Pre-delay B 100 ms: both plates, plate B fed later;
+ *   drift    music, modulation drift (smoothed random) instead of the sine;
+ *   gate     music, Gate on, threshold -30 dBFS (detector and gain at every sample, closes
+ *            in the quiet parts of the music);
+ *   shimmer  music, Shimmer 50 %, +12 (a transposer in each half of the tank).
  * Best of 3 runs.  Result: ns per stereo frame and load of one instance in % of one core in
  * real time.
  *
@@ -39,9 +44,10 @@ USE_NAMESPACE_DISTRHO
 static const uint32_t kBlock = 512;
 static const double kSeconds = 10.0;
 
-enum { kMusic = 0, kSilence, kClear, kSize, kDucking, kOptions, kTwo, kSmooth, kNumCases };
+enum { kMusic = 0, kSilence, kClear, kSize, kDucking, kOptions, kTwo, kSmooth, kPreB, kDrift, kGate, kShimmer,
+       kNumCases };
 static const char* const kCaseNames[kNumCases] = { "music", "silence", "clear", "size", "ducking", "options", "two",
-                                                   "smooth" };
+                                                   "smooth", "preb", "drift", "gate", "shimmer" };
 
 static void fillMusic(std::vector<float>& L, std::vector<float>& R, const size_t n0, const size_t n1)
 {
@@ -91,6 +97,21 @@ static double timeRun(const int c, const double rate)
         p.setParameterValue(kParamSplit, 50.0f);   // both plates
     if (c == kSmooth)
         p.setParameterValue(kParamSmooth, 100.0f);
+    if (c == kPreB)
+    {
+        p.setParameterValue(kParamSplit, 50.0f);
+        p.setParameterValue(kParamPredelay2, 100.0f);
+    }
+    if (c == kDrift)
+        p.setParameterValue(kParamModShape, 1.0f);
+    if (c == kGate)
+    {
+        p.setParameterValue(kParamGate, 1.0f);
+        p.setParameterValue(kParamGateThreshold, -30.0f);
+        p.setParameterValue(kParamHold, 50.0f);
+    }
+    if (c == kShimmer)
+        p.setParameterValue(kParamShimmer, 50.0f);
     p.activate();
 
     const size_t sizeStep = static_cast<size_t>(0.25 * rate);

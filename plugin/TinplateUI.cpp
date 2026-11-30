@@ -4,14 +4,17 @@
  * Copyright (C) 2026 Tinplate authors
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * Everything is drawn in a logical 900 x 918 space, scaled to the window size (resizable,
- * aspect ratio kept).  Three sections, left to right in the order of the signal:
- *   1 INPUT (pre-delay, free or locked to the tempo: SYNC; split between the two plates) ->
- *   2 PLATE (one row per plate: bandwidth, tail, damping, size; then the shared modulation and the
- *   decay times) -> 3 OUTPUT (width, low and high cut; faders DRY, REVERB, OUTPUT; meters),
- * below them 4 DUCKING (duck, threshold, attack, release, cut meter) and 5 CLEAR (on / off,
- * floor, trigger, fade, state), then 6 HISTORY (input and reverb peaks, cut of the ducking,
- * clearings, with the thresholds, over the last 3, 7 or 30 s),
+ * Everything is drawn in a logical 900 x 888 space, scaled to the window size (resizable,
+ * aspect ratio kept).  Top row, what makes the reverb, left to right in the order of the signal:
+ *   1 INPUT (pre-delay, free or locked to the tempo: SYNC; the delay added for plate B; split
+ *   between the two plates, STEREO input) -> 2 PLATES (one row per plate: bandwidth, tail,
+ *   damping, size, its decay time) -> 3 LOOP (shared by both plates: depth and rate of the
+ *   modulation, DRIFT; smooth, shimmer and its interval; FREEZE).
+ * Below, what shapes it: 4 CLEAR (on / off, floor, trigger, fade, window, state) and 5 TONE &
+ * WIDTH (low cut, high cut, width, mono bass), 6 DUCKING (duck, threshold, attack, release, cut
+ * meter) and 7 GATE (on / off, threshold, hold, fade, state), and on the right 8 MIX (faders DRY,
+ * REVERB, OUTPUT, link; meters IN, REVERB, OUT).  Then 9 HISTORY (input and reverb peaks, cut of
+ * the ducking, clearings, with the thresholds, over the last 3, 7 or 30 s),
  * and at the bottom the decay time (RT60) of each plate in use against frequency with the tone of
  * the wet signal (bandwidths weighted by the split, low and high cut).
  * SYNC under Pre-delay, STEREO (input) under Split; FREEZE under the knobs of OUTPUT, MONO BASS
@@ -26,8 +29,8 @@
  * factory presets then the presets saved by the user (TinplateUserPresets.hpp: "Save current
  * settings...", name typed in the box; delete with the cross of a saved preset, clicked twice).
  * RANDOM (header, by Bypass): draws the settings that shape the sound (the plates, split,
- * modulation, pre-delay, filters, width, mono bass) over the travel of their knobs; levels, link,
- * ducking, clear, sync, stereo input, freeze and bypass are kept.
+ * modulation, smooth, pre-delays, filters, width, mono bass) over the travel of their knobs; levels,
+ * link, ducking, clear, gate, shimmer, drift, sync, stereo input, freeze and bypass are kept.
  * Two themes, Slate (dark) and Tin (light), switched by the SLATE | TIN pill of the header; the
  * choice is a preference of the user (TinplatePrefs.hpp), not saved with the project.
  */
@@ -54,7 +57,7 @@ START_NAMESPACE_DISTRHO
 using DGL_NAMESPACE::Color;
 
 static const float kW = 900.0f;
-static const float kH = 918.0f;
+static const float kH = 888.0f;
 static const float kPi = 3.14159265358979f;
 static const float kArcStart = 0.75f * kPi;
 static const float kArcSweep = 1.5f * kPi;
@@ -148,28 +151,67 @@ struct Rect {
     }
 };
 
-// sections
-static const Rect kSecIn   = { 20, 70, 220, 440 };
-static const Rect kSecTank = { 250, 70, 330, 440 };
-static const Rect kSecOut  = { 590, 70, 290, 440 };
-static const Rect kSecDuck = { 20, 520, 425, 122 };
-static const Rect kSecClear = { 455, 520, 425, 122 };   // mirror of 4 DUCKING
-static const Rect kHistory = { 20, 652, 860, 118 };
-static const Rect kHistPlot = { 150, 662, 680, 90 };   // history: dBFS against time
-static const Rect kHistLengthBox = { 30, 748, 92, 14 }; // history length, under the legend
-static const Rect kDecay   = { 20, 780, 860, 128 };
-static const Rect kPlot    = { 150, 788, 680, 104 };   // decay time against frequency
+// Layout of a mode: advanced (everything) or simple (plate A, its loop, tone and width, mix, decay
+// plot; plate B, clear, ducking, gate, shimmer and the history hidden, off in the DSP).  A part
+// missing from a mode has the rect kNone.
+static const Rect kNone = { -1000, -1000, 0, 0 };
+
+struct Layout {
+    float h;   // height of the logical space (the width is kW)
+    // sections, history, decay plot
+    Rect secIn, secTank, secLoop, secClear, secTone, secDuck, secGate, secMix, history, histPlot, histLengthBox,
+         decay, plot;
+    // buttons and small parts
+    Rect freeze, rt, sync, drift, stereo, duckMeter, clearBtn, link, clearState, gateBtn, gateState;
+    // meters: three vertical bars in MIX, right of the faders, as tall as them; dBFS scale on their left
+    float meterX[3], meterW, meterTop, meterBottom;
+};
+
+static const Layout kLayouts[2] = {
+    {   // advanced
+        888.0f,
+        { 20, 70, 150, 320 }, { 180, 70, 430, 320 }, { 620, 70, 260, 320 },
+        { 20, 400, 300, 110 }, { 330, 400, 300, 110 }, { 20, 520, 300, 110 }, { 330, 520, 300, 110 },
+        { 640, 400, 240, 230 },
+        { 20, 640, 860, 110 }, { 150, 650, 680, 84 }, { 30, 728, 92, 14 },
+        { 20, 760, 860, 118 }, { 150, 768, 680, 94 },
+        { 690, 344, 120, 26 }, { 515, 120, 85, 190 }, { 112, 161, 50, 18 }, { 798, 136, 56, 18 },
+        { 112, 306, 50, 18 }, { 175, 533, 95, 8 }, { 130, 408, 44, 18 }, { 700, 416, 22, 18 },
+        { 180, 408, 80, 18 }, { 440, 528, 44, 18 }, { 490, 528, 80, 18 },
+        { 822.0f, 840.0f, 858.0f }, 8.0f, 440.0f, 580.0f,
+    },
+    {   // simple: one row of plate A, the loop without shimmer, then tone and width over the decay
+        // plot, the mix on their right
+        510.0f,
+        { 20, 70, 150, 190 }, { 180, 70, 430, 190 }, { 620, 70, 260, 190 },
+        kNone, { 20, 270, 610, 110 }, kNone, kNone,
+        { 640, 270, 240, 230 },
+        kNone, kNone, kNone,
+        { 20, 390, 610, 110 }, { 150, 398, 460, 84 },
+        { 752, 208, 116, 26 }, { 515, 120, 85, 80 }, { 39, 212, 52, 18 }, { 677, 212, 56, 18 },
+        { 99, 212, 52, 18 }, kNone, kNone, { 700, 286, 22, 18 },
+        kNone, kNone, kNone,
+        { 822.0f, 840.0f, 858.0f }, 8.0f, 310.0f, 450.0f,
+    },
+};
 
 // knobs and faders (a fader: cx, cy = centre of its track, r = half its length)
 enum { kKnobPredelay = 0, kKnobBandwidth, kKnobTail, kKnobDamping, kKnobWet, kKnobWidth, kKnobLowCut,
        kKnobOutput, kKnobDuck, kKnobThreshold, kKnobAttack, kKnobRelease, kKnobFloor, kKnobTrigger, kKnobFade,
        kKnobWindow, kKnobDry, kKnobSize, kKnobHighCut, kKnobModDepth, kKnobModRate, kKnobNote, kKnobMonoBass,
-       kKnobSplit, kKnobBandwidth2, kKnobTail2, kKnobDamping2, kKnobSize2, kKnobSmooth, kNumKnobs };
+       kKnobSplit, kKnobBandwidth2, kKnobTail2, kKnobDamping2, kKnobSize2, kKnobSmooth, kKnobPredelay2,
+       kKnobGateThreshold, kKnobHold, kKnobGateFade, kKnobShimmer, kKnobInterval, kKnobNote2, kNumKnobs };
 
-// PLATE: one row per plate (bandwidth, tail, damping, size), then the shared modulation and smooth
-static constexpr float kGridX[4] = { 316.0f, 389.0f, 462.0f, 535.0f };
-static constexpr float kGridY[3] = { 140.0f, 248.0f, 382.0f };
+// PLATES: one row per plate (bandwidth, tail, damping, size); LOOP: two rows of three
+static constexpr float kGridX[4] = { 255.0f, 330.0f, 405.0f, 480.0f };
+static constexpr float kGridY[2] = { 150.0f, 275.0f };
 static constexpr float kGridR = 22.0f;
+static constexpr float kLoopX[3] = { 665.0f, 745.0f, 825.0f };
+static constexpr float kLoopY[2] = { 145.0f, 255.0f };
+// bands of four small knobs (CLEAR, TONE & WIDTH, DUCKING, GATE): x from the left of the band
+static constexpr float kBandX[4] = { 42.0f, 112.0f, 182.0f, 252.0f };
+static constexpr float kBandR = 18.0f;
+static constexpr float kRow2Y = 456.0f, kRow3Y = 576.0f;
 
 struct KnobDef {
     int param;
@@ -179,8 +221,8 @@ struct KnobDef {
 };
 
 static constexpr KnobDef kKnobs[kNumKnobs] = {
-    { kParamPredelay,  130.0f, 170.0f, 44.0f, "PRE-DELAY",
-      "Delay before the plate: separates the reverb from the direct sound (clearer vocals). "
+    { kParamPredelay,  65.0f, 125.0f, 18.0f, "PRE-DELAY A",
+      "Delay before plate A, 0 to 250 ms: separates the reverb from the direct sound (clearer vocals). "
       "A change crossfades in 30 ms." },
     { kParamBandwidth, kGridX[0], kGridY[0], kGridR, "BANDWIDTH",
       "Plate A: low-pass at the input of the plate (control of the original). Low: darker, softer "
@@ -191,60 +233,60 @@ static constexpr KnobDef kKnobs[kNumKnobs] = {
     { kParamDamping,   kGridX[2], kGridY[0], kGridR, "DAMPING",
       "Plate A: low-pass inside the loop (control of the original): the highs die sooner than the "
       "lows. Shown: its -3 dB frequency at this sample rate." },
-    { kParamWet,       810.0f, 215.0f, 95.0f, "REVERB",
+    { kParamWet,       735.0f, 510.0f, 70.0f, "REVERB",
       "Level of the reverb alone, dB (at the bottom: off). Reverb at 0 dB and Dry off: reverb only "
       "(for a send)." },
-    { kParamWidth,     624.0f, 135.0f, 18.0f, "WIDTH",
+    { kParamWidth,     330.0f + kBandX[2], kRow2Y, kBandR, "WIDTH",
       "Stereo width of the reverb: 0 % mono, 100 % as the plate gives it, 200 % side doubled." },
-    { kParamLowCut,    624.0f, 245.0f, 18.0f, "LOW CUT",
+    { kParamLowCut,    330.0f + kBandX[0], kRow2Y, kBandR, "LOW CUT",
       "High-pass on the reverb only (12 dB / octave): keeps the low end of the mix clear. "
       "At the minimum: off." },
-    { kParamOutput,    856.0f, 215.0f, 95.0f, "OUTPUT",
+    { kParamOutput,    782.0f, 510.0f, 70.0f, "OUTPUT",
       "Gain of the whole output, dry and wet." },
-    { kParamDuck,       73.0f, 580.0f, 22.0f, "DUCK",
+    { kParamDuck,       20.0f + kBandX[0], kRow3Y, kBandR, "DUCK",
       "Ducking: the reverb is lowered while the input plays and comes back in the gaps "
       "(clearer vocals). Largest cut of the reverb, dB. At 0: off." },
-    { kParamThreshold, 179.0f, 580.0f, 22.0f, "THRESHOLD",
+    { kParamThreshold, 20.0f + kBandX[1], kRow3Y, kBandR, "THRESHOLD",
       "Input peak level where the ducking starts: the reverb is cut by as many dB as the input "
       "goes over it, at most the Duck depth." },
-    { kParamAttack,    286.0f, 580.0f, 22.0f, "ATTACK",
+    { kParamAttack,    20.0f + kBandX[2], kRow3Y, kBandR, "ATTACK",
       "How fast the reverb goes down when the input comes in." },
-    { kParamRelease,   392.0f, 580.0f, 22.0f, "RELEASE",
+    { kParamRelease,   20.0f + kBandX[3], kRow3Y, kBandR, "RELEASE",
       "How fast the reverb comes back when the input stops: short, it swells in every gap; "
       "long, it comes back at the end of the phrase." },
-    { kParamFloor,     508.0f, 580.0f, 22.0f, "FLOOR",
+    { kParamFloor,     20.0f + kBandX[0], kRow2Y, kBandR, "FLOOR",
       "Clear: the detection is armed while the input stays under this peak level (and the "
       "previous clearing has ended)." },
-    { kParamTrigger,   614.0f, 580.0f, 22.0f, "TRIGGER",
+    { kParamTrigger,   20.0f + kBandX[1], kRow2Y, kBandR, "TRIGGER",
       "Clear: an armed input that goes over this level within the Window is a new attack, and "
       "empties the plate." },
-    { kParamFade,      721.0f, 580.0f, 22.0f, "FADE",
+    { kParamFade,      20.0f + kBandX[2], kRow2Y, kBandR, "FADE",
       "Clear: how fast the old reverb fades out at a new attack (the new sound goes into an "
       "empty plate at once)." },
-    { kParamWindow,    827.0f, 580.0f, 22.0f, "WINDOW",
+    { kParamWindow,    20.0f + kBandX[3], kRow2Y, kBandR, "WINDOW",
       "Clear: longest time for the input to go from Floor to Trigger to count as an attack. "
       "Short: only sharp attacks (drums, plucks); long: softer ones too." },
-    { kParamDry,       762.0f, 215.0f, 95.0f, "DRY",
+    { kParamDry,       688.0f, 510.0f, 70.0f, "DRY",
       "Level of the dry signal, dB (at the bottom: off). Not delayed: no latency." },
     { kParamSize,      kGridX[3], kGridY[0], kGridR, "SIZE",
       "Plate A: lengths of its delays, 50 to 200 % (100 %: the original). Larger: deeper, denser and "
       "longer (the decay grows with the size). A change glides in 100 ms (brief pitch glide)." },
-    { kParamHighCut,   696.0f, 245.0f, 18.0f, "HIGH CUT",
+    { kParamHighCut,   330.0f + kBandX[1], kRow2Y, kBandR, "HIGH CUT",
       "Low-pass on the reverb only (12 dB / octave): a darker tail, the attack and the dry sound "
       "untouched. At the maximum: off." },
-    { kParamModDepth,  kGridX[0], kGridY[2], kGridR, "DEPTH",
+    { kParamModDepth,  kLoopX[0], kLoopY[0], kGridR, "DEPTH",
       "Depth of the modulation of both plates (slow chorus of the tail), 0 to 200 %. 100 %: the "
       "original. 0: still plates, no loss of highs." },
-    { kParamModRate,   kGridX[1], kGridY[2], kGridR, "RATE",
+    { kParamModRate,   kLoopX[1], kLoopY[0], kGridR, "RATE",
       "Rate of the modulation of both plates, 0.1 to 5 Hz. 1.2 Hz: the original. A change keeps the "
       "phase (no click)." },
-    { kParamNote,      130.0f, 170.0f, 44.0f, "PRE-DELAY",
-      "Pre-delay locked to the tempo of the host (SYNC on): a note value, 1/64 to 1/4, dotted (D) or "
-      "triplet (T); 120 BPM when the host gives no tempo, at most 2 s. A change of tempo crossfades." },
-    { kParamMonoBass,  696.0f, 135.0f, 18.0f, "MONO BASS",
+    { kParamNote,      65.0f, 125.0f, 18.0f, "PRE-DELAY A",
+      "Pre-delay of plate A locked to the tempo of the host (SYNC on): a note value, 1/64 to 1/4, dotted (D) "
+      "or triplet (T); 120 BPM when the host gives no tempo, at most 2 s. A change of tempo crossfades." },
+    { kParamMonoBass,  330.0f + kBandX[3], kRow2Y, kBandR, "MONO BASS",
       "The reverb is mono below this frequency (its side signal high-passed, 12 dB / octave): a "
       "steadier low end, safe in mono. At the minimum: off." },
-    { kParamSplit,     130.0f, 376.0f, 44.0f, "SPLIT",
+    { kParamSplit,     65.0f, 315.0f, 18.0f, "SPLIT",
       "Share of the input sent to each plate, at constant power (plate A gets cos, plate B sin of "
       "Split x 90 degrees: the level of the reverb stays about the same). 0 %: plate A only, the "
       "original; 100 %: plate B only. A plate without input rings out, then stops computing." },
@@ -257,10 +299,33 @@ static constexpr KnobDef kKnobs[kNumKnobs] = {
     { kParamSize2,     kGridX[3], kGridY[1], kGridR, "SIZE",
       "Plate B: lengths of its delays, 50 to 200 %. A plate B of another size than plate A makes the "
       "two tails differ (a denser, less metallic sum)." },
-    { kParamSmooth,    kGridX[2], kGridY[2], kGridR, "SMOOTH",
+    { kParamSmooth,    kLoopX[0], kLoopY[1], kGridR, "SMOOTH",
       "Both plates: evens out the end of the tail (no more level waves, beats at 11 and 33 Hz) by lower "
       "coefficients of the allpasses of the loop and short allpasses added; 0 %: the original. The "
       "decay time at 500 Hz is kept (Tail compensated); the tail turns a little grainier." },
+    { kParamPredelay2, 65.0f, 215.0f, 18.0f, "PRE-DELAY B",
+      "Delay before plate B, 0 to 250 ms, independent of plate A: with Split, a reverb in two times "
+      "(one plate at once, the other later). The same as plate A: both start together. A change "
+      "crossfades in 30 ms." },
+    { kParamGateThreshold, 330.0f + kBandX[1], kRow3Y, kBandR, "THRESHOLD",
+      "Gate: input peak level that opens it (and keeps it open). Set it under the hits, over the "
+      "noise and the bleed between them." },
+    { kParamHold,      330.0f + kBandX[2], kRow3Y, kBandR, "HOLD",
+      "Gate: how long the reverb stays open after the input fell under the threshold: the length of "
+      "the gated reverb." },
+    { kParamGateFade,  330.0f + kBandX[3], kRow3Y, kBandR, "FADE",
+      "Gate: how fast the reverb is cut once Hold is over. Short: the abrupt cut of the gated drums "
+      "of the 80s; long: a softer end." },
+    { kParamShimmer,   kLoopX[1], kLoopY[1], kGridR, "SHIMMER",
+      "Share of the feedback of both plates transposed at each round trip (constant power): the tail "
+      "rises (or falls) by the interval again and again, as a choir. 0: off. More shimmer: the tail "
+      "moves sooner out of the band, it is shorter. Off while frozen." },
+    { kParamInterval,  kLoopX[2], kLoopY[1], kGridR, "INTERVAL",
+      "Transposition of the shimmer at each round trip: an octave down (-12), a fourth (+5), a fifth "
+      "(+7), an octave (+12), an octave and a fifth (+19), two octaves (+24)." },
+    { kParamNote2,     65.0f, 215.0f, 18.0f, "PRE-DELAY B",
+      "Pre-delay of plate B locked to the tempo of the host (SYNC on): its own note value, 1/64 to 1/4, "
+      "dotted (D) or triplet (T); at most 2 s." },
 };
 
 // kKnobs follows the order of the enum above
@@ -278,16 +343,16 @@ static_assert(kKnobs[kKnobPredelay].param == kParamPredelay && kKnobs[kKnobBandw
               && kKnobs[kKnobMonoBass].param == kParamMonoBass && kKnobs[kKnobSplit].param == kParamSplit
               && kKnobs[kKnobBandwidth2].param == kParamBandwidth2 && kKnobs[kKnobTail2].param == kParamTail2
               && kKnobs[kKnobDamping2].param == kParamDamping2 && kKnobs[kKnobSize2].param == kParamSize2
-              && kKnobs[kKnobSmooth].param == kParamSmooth,
+              && kKnobs[kKnobSmooth].param == kParamSmooth && kKnobs[kKnobPredelay2].param == kParamPredelay2
+              && kKnobs[kKnobGateThreshold].param == kParamGateThreshold && kKnobs[kKnobHold].param == kParamHold
+              && kKnobs[kKnobGateFade].param == kParamGateFade && kKnobs[kKnobShimmer].param == kParamShimmer
+              && kKnobs[kKnobInterval].param == kParamInterval && kKnobs[kKnobNote2].param == kParamNote2,
               "kKnobs: one entry per knob, in the order of the enum");
 
-static const Rect kFreeze  = { 605, 314, 110, 26 };   // OUTPUT, under Low cut and High cut
-static const Rect kRt      = { 500, 342, 74, 100 };    // decay times of the two plates, by Smooth
-static const Rect kPreset  = { 344, 16, 176, 26 };     // drop-down box; the list opens below it
-static const Rect kAB      = { 528, 17, 48, 24 };      // A | B
-static const Rect kCopy    = { 580, 17, 34, 24 };      // copy the current set to the other
-static const Rect kSync    = { 102, 268, 56, 18 };     // pre-delay locked to the tempo, under its knob
-static const Rect kStereoBtn = { 102, 474, 56, 18 };   // stereo input, under Split as SYNC under Pre-delay
+static const Rect kPreset  = { 272, 16, 170, 26 };     // drop-down box; the list opens below it
+static const Rect kAB      = { 450, 17, 48, 24 };      // A | B
+static const Rect kCopy    = { 502, 17, 34, 24 };      // copy the current set to the other
+static const Rect kMode    = { 544, 17, 100, 24 };     // SIMPLE | ADVANCED
 static const float kMenuItemH = 22.0f;     // preset list: item
 static const float kMenuHeaderH = 20.0f;   // section title (FACTORY, USER)
 static const float kMenuDividerH = 9.0f;   // line before "Save current settings..."
@@ -300,91 +365,100 @@ struct MenuRow {
     int index;    // factory preset, saved preset (in fUserNames) or section (0 factory, 1 user)
     float y, h;   // y from the top of the list content
 };
-static const Rect kTheme   = { 622, 17, 72, 24 };
-static const Rect kRandom  = { 702, 17, 72, 24 };     // header, by Bypass: the sound drawn at random
+static const Rect kTheme   = { 652, 17, 72, 24 };
+static const Rect kRandom  = { 730, 17, 46, 24 };     // header, by Bypass: the sound drawn at random
 static const Rect kBypass  = { 782, 14, 98, 30 };
-
-// meters: three horizontal bars in the output section
-static const float kMeterX = 662.0f, kMeterW = 164.0f, kMeterH = 15.0f;
-static const float kMeterY[3] = { 396.0f, 428.0f, 460.0f };   // IN, REVERB, OUT; dBFS scale under them
-static const Rect kDuckMeter = { 272, 533, 110, 8 };             // cut of the reverb by the ducking
-static const Rect kClearBtn  = { 707, 528, 44, 18 };              // clear on / off (place of the CUT meter)
-static const Rect kLink      = { 775, 92, 22, 18 };               // chain: dry and reverb faders linked
-static const Rect kClearState = { 757, 528, 80, 18 };             // off, waiting, armed, cleared
 
 // hover zones with a tooltip (knobs are handled separately)
 enum {
     kZoneFreeze = 0, kZoneRt, kZonePlot, kZonePreset, kZoneBypass, kZoneTheme, kZoneAB, kZoneCopy,
     kZoneIn, kZoneWet, kZoneOut, kZoneDuckMeter, kZoneClear, kZoneClearState, kZoneLink,
-    kZoneStereo, kZoneSync, kZoneHistory, kZoneHistLength, kZoneRandom, kNumZones
+    kZoneStereo, kZoneSync, kZoneHistory, kZoneHistLength, kZoneRandom, kZoneDrift, kZoneGate, kZoneGateState,
+    kZoneMode, kNumZones
 };
 
-struct Zone {
-    Rect r;
+struct Zone {   // its rect: TinplateUI::zoneRect (it depends on the mode)
     const char* title;
     const char* help;
 };
 
 static const Zone kZones[kNumZones] = {
-    { kFreeze, "FREEZE",
+    { "FREEZE",
       "Holds the reverb forever: the input of the plate closes and the loop stops losing energy "
       "(no damping, no modulation). Play over the frozen sound; the dry signal still passes." },
-    { kRt, "DECAY TIME",
+    { "DECAY TIME",
       "Time for the reverb of each plate to fall by 60 dB (RT60) at 500 Hz, measured on the impulse "
       "response of the plate (table interpolated, within about 10 %). Dimmed: a plate without input." },
-    { kPlot, "DECAY TIME AND TONE",
+    { "DECAY TIME AND TONE",
       "Decay time (RT60, left scale, seconds) against frequency of each plate with input, set "
       "by its Tail, Damping and Size (plate A brass, plate B copper). Steel, dashed: tone of the reverb (right "
       "scale, dB), set by the Bandwidths weighted by the Split, Low cut and High cut." },
-    { kPreset, "PRESETS",
+    { "PRESETS",
       "Click to choose a preset: factory presets, then yours (saved for all projects on this "
       "computer). Wheel: next / previous. A * means a setting was changed since it was loaded." },
-    { kBypass, "BYPASS",
+    { "BYPASS",
       "Passes the input unprocessed (crossfaded in 10 ms, no click)." },
-    { kTheme, "THEME",
+    { "THEME",
       "SLATE: dark. TIN: light. Kept for all instances and projects (a setting of this computer, "
       "not of the project); other open windows change when reopened." },
-    { kAB, "A / B",
+    { "A / B",
       "Two sets of settings to compare: click A or B to switch. Both are saved with the project." },
-    { kCopy, "COPY",
+    { "COPY",
       "Copies the current settings into the other set (A > B or B > A)." },
-    { { kMeterX - 56, kMeterY[0] - 10, kMeterW + 100, 20 }, "IN", "Input peak level, dBFS." },
-    { { kMeterX - 56, kMeterY[1] - 10, kMeterW + 100, 20 }, "REVERB",
+    { "IN", "Input peak level, dBFS." },
+    { "REVERB",
       "Peak level of the reverb alone (after low cut, width and ducking, before the Reverb fader), "
       "dBFS." },
-    { { kMeterX - 56, kMeterY[2] - 10, kMeterW + 100, 20 }, "OUT", "Output peak level, dBFS." },
-    { { kDuckMeter.x - 36, kDuckMeter.y - 7, kDuckMeter.w + 76, 22 }, "CUT",
+    { "OUT", "Output peak level, dBFS." },
+    { "CUT",
       "Cut of the reverb by the ducking now, dB (0 to 30)." },
-    { kClearBtn, "CLEAR",
+    { "CLEAR",
       "A new attack empties the plate: the old reverb fades out and the new sound starts in a "
       "clean plate. Attack: the input rises from under Floor to over Trigger within the Window. "
       "Not while frozen." },
-    { kClearState, "CLEAR STATE",
+    { "CLEAR STATE",
       "WAITING: the input is not under Floor yet, or the old reverb is still fading. "
       "ARMED: the next attack will clear. CLEARED: lit 0.2 s at each clearing." },
-    { kLink, "LINK",
+    { "LINK",
       "Links the Dry and Reverb faders as the Blend of the original: raising one lowers the "
       "other (their gains add up to 1, both at most 0 dB). When linking, the Dry fader sets the "
       "mix. Linked, both show one parameter, Mix, which the host automates." },
-    { kStereoBtn, "STEREO INPUT",
+    { "STEREO INPUT",
       "Off (the original): the plates take the mono sum of L and R. On: each channel feeds its own "
       "half of each plate, the onset of the reverb follows the panning (the tail ends near the centre). "
       "A centred sound gives the same reverb either way." },
-    { kSync, "SYNC",
+    { "SYNC",
       "Locks the pre-delay to the tempo of the host: the knob then sets a note value (1/64 to 1/4, "
       "dotted or triplet)." },
-    { kHistPlot, "HISTORY",
+    { "HISTORY",
       "Last seconds, dBFS: input peak (steel), reverb after the ducking (brass), cut of the ducking "
-      "(shaded from the top, dB), clearings (vertical lines); dashed: Threshold, Floor and Trigger "
+      "(shaded from the top, dB), clearings (vertical lines); dashed: Threshold, Gate, Floor and Trigger "
       "when in use. Set them by eye on the input curve." },
-    { kHistLengthBox, "HISTORY LENGTH", "Time shown by the history: 3, 7 or 30 seconds." },
-    { kRandom, "RANDOM",
+    { "HISTORY LENGTH", "Time shown by the history: 3, 7 or 30 seconds." },
+    { "RANDOM",
       "Draws the sound at random, each setting over the travel of its knob: both plates, Split, Depth, "
-      "Rate, Smooth, Pre-delay, Low cut, High cut, Width, Mono bass. Levels, Link, ducking, Clear, Sync, Stereo "
-      "input and Freeze are kept. Shown as the preset \"Random\"; A / B to compare." },
+      "Rate, Smooth, Pre-delay, Plate B delay, Low cut, High cut, Width, Mono bass. Levels, Link, ducking, "
+      "Clear, gate, shimmer, Drift, Sync, Stereo input and Freeze are kept. Shown as the preset \"Random\"; "
+      "A / B to compare." },
+    { "DRIFT",
+      "Off (the original): the modulation of both plates follows a sine. On: a slow random curve of the "
+      "same depth and rate, no regular vibrato on long tails. A change crossfades in 0.2 s." },
+    { "GATE",
+      "Gated reverb: the reverb is cut Hold after the input fell under the threshold, then the plates are "
+      "emptied (not while frozen); the next hit opens it again in 2 ms." },
+    { "GATE STATE",
+      "OPEN: the input is over the threshold, or Hold is not over. CLOSING: the fade. CLOSED: the reverb "
+      "is cut, the plates empty." },
+    { "MODE",
+      "SIMPLE: plate A, its loop (modulation, Drift, Smooth, Freeze), tone and width, the mix: plate B, Clear, "
+      "ducking, gate and shimmer are off and hidden, their settings kept. ADVANCED: everything. Saved with the "
+      "project; a preset that uses plate B, Clear, ducking, gate or shimmer switches to ADVANCED." },
 };
 
 static const int kHoverZoneBase = 100;
+
+// A / B state: fewest values read (the set of version 1.1.0, up to Window); older sets are ignored
+static const int kAbMinValues = kParamWindow + 1;
 
 // history: one point every 25 ms, the longest length kept; the selector shows the last 3, 7 or 30 s
 static const int kHistorySize = 1201;
@@ -450,6 +524,11 @@ protected:
             return;   // keep the meters of the screenshot
 #endif
         fValues[index] = value;
+        if (index == kParamAdvanced)
+        {
+            applyMode();
+            return;
+        }
         // linked (by the host too): the faders show the levels of the mix
         if ((index == kParamMix || index == kParamLink || index == kParamDry || index == kParamWet) && linked())
             showMix();
@@ -475,6 +554,11 @@ protected:
             fPresetName = kTinplatePresets[index].name;
             for (int i = 0; i < kPresetParamCount; ++i)
                 fValues[i] = fPresetValues[i] = kTinplatePresets[index].values[i];
+            if (simple() && TinplateMode::usesAdvanced(kTinplatePresets[index].values))
+            {
+                fValues[kParamAdvanced] = 1.0f;   // the DSP did the same
+                applyMode();
+            }
             repaint();
         }
     }
@@ -546,6 +630,25 @@ protected:
             setOnce(kParamMonoBass, 120.0f);
         }
 #endif
+#ifdef TINPLATE_UI_DEMO_SIMPLE
+        if (!fDemoSimpleDone)
+        {
+            fDemoSimpleDone = true;
+            setMode(false);
+        }
+#endif
+#ifdef TINPLATE_UI_DEMO_EXTRAS
+        // screenshots: plate B later, drift, gate, shimmer
+        if (!fDemoExtrasDone)
+        {
+            fDemoExtrasDone = true;
+            setOnce(kParamPredelay2, 80.0f);
+            setOnce(kParamModShape, 1.0f);
+            setOnce(kParamGate, 1.0f);
+            setOnce(kParamShimmer, 35.0f);
+            fValues[kParamMeterGate] = 1.0f;
+        }
+#endif
 #ifdef TINPLATE_UI_DEMO_SYNC
         if (!fDemoSyncDone)
         {
@@ -590,10 +693,16 @@ protected:
         drawHeader();
         drawInputSection();
         drawTankSection();
-        drawOutputSection();
-        drawDuckSection();
-        drawClearSection();
-        drawHistory();
+        drawLoopSection();
+        drawToneSection();
+        drawMixSection();
+        if (!simple())
+        {
+            drawDuckSection();
+            drawClearSection();
+            drawGateSection();
+            drawHistory();
+        }
         drawDecayPlot();
         if (fMenuOpen)
             drawPresetMenu();
@@ -617,7 +726,7 @@ protected:
         {
             if (ev.button == kMouseButtonLeft && fDrag >= 0)
             {
-                editParameter(target(kKnobs[fDrag].param), false);
+                editParameter(target(knob(fDrag).param), false);
                 fDrag = -1;
                 repaint();
                 return true;
@@ -640,10 +749,10 @@ protected:
 
         if (ev.button == kMouseButtonRight)
         {
-            if (k < 0 || kKnobs[k].param == kParamNote)
-                return false;   // a note value is chosen with the knob, not typed
+            if (k < 0 || stepped(knob(k).param))
+                return false;   // a note value or an interval is chosen with the knob, not typed
             fEdit = k;
-            formatNumber(kKnobs[k].param, fEditText, sizeof(fEditText));
+            formatNumber(knob(k).param, fEditText, sizeof(fEditText));
             fEditFresh = true;
             repaint();
             return true;
@@ -658,7 +767,7 @@ protected:
         if (k < 0)
             return false;
 
-        const int p = kKnobs[k].param;
+        const int p = knob(k).param;
         const bool doubleClick = k == fLastClickTarget && ev.time - fLastClickTime < 350;
         fLastClickTarget = k;
         fLastClickTime = ev.time;
@@ -681,11 +790,14 @@ protected:
     // buttons and selectors of the window; true if one was clicked
     bool clickButton(const float x, const float y)
     {
-        if (kStereoBtn.contains(x, y)) { toggle(kParamStereoIn); return true; }
-        if (kSync.contains(x, y)) { toggle(kParamSync); return true; }
-        if (kHistLengthBox.contains(x, y))
+        if (L().stereo.contains(x, y)) { toggle(kParamStereoIn); return true; }
+        if (L().sync.contains(x, y)) { toggle(kParamSync); return true; }
+        if (L().drift.contains(x, y)) { toggle(kParamModShape); return true; }
+        if (L().gateBtn.contains(x, y)) { toggle(kParamGate); return true; }
+        if (kMode.contains(x, y)) { setMode(segmentAt(kMode, x, 2) > 0.5f); return true; }
+        if (L().histLengthBox.contains(x, y))
         {
-            fHistLength = static_cast<int>(segmentAt(kHistLengthBox, x, kHistLengthCount));
+            fHistLength = static_cast<int>(segmentAt(L().histLengthBox, x, kHistLengthCount));
             repaint();
             return true;
         }
@@ -695,9 +807,9 @@ protected:
         if (kBypass.contains(x, y)) { toggle(kParamBypass); return true; }
         if (kRandom.contains(x, y)) { randomize(); return true; }
         if (kTheme.contains(x, y)) { setTheme(static_cast<int>(segmentAt(kTheme, x, TinplatePrefs::kThemeCount))); return true; }
-        if (kFreeze.contains(x, y)) { toggle(kParamFreeze); return true; }
-        if (kClearBtn.contains(x, y)) { toggle(kParamClear); return true; }
-        if (kLink.contains(x, y)) { toggleLink(); return true; }
+        if (L().freeze.contains(x, y)) { toggle(kParamFreeze); return true; }
+        if (L().clearBtn.contains(x, y)) { toggle(kParamClear); return true; }
+        if (L().link.contains(x, y)) { toggleLink(); return true; }
         return false;
     }
 
@@ -726,12 +838,12 @@ protected:
 
         if (fDrag >= 0)
         {
-            const int p = kKnobs[fDrag].param;
+            const int p = knob(fDrag).param;
             float pixels = (ev.mod & kModifierShift) ? 900.0f : 220.0f;
             if (isFader(p))
-                pixels = 2.0f * kKnobs[fDrag].r * ((ev.mod & kModifierShift) ? 4.0f : 1.0f);   // follows the mouse
-            // an integer parameter (note value) moves by whole steps: the position is accumulated
-            const float norm = (p == kParamNote ? fDragNorm : toNorm(p, fValues[p])) + (fLastY - y) / pixels;
+                pixels = 2.0f * knob(fDrag).r * ((ev.mod & kModifierShift) ? 4.0f : 1.0f);   // follows the mouse
+            // an integer parameter (note value, interval) moves by whole steps: the position is accumulated
+            const float norm = (stepped(p) ? fDragNorm : toNorm(p, fValues[p])) + (fLastY - y) / pixels;
             fDragNorm = std::fmin(std::fmax(norm, 0.0f), 1.0f);
             fLastY = y;
             changeValue(p, fromNorm(p, norm));
@@ -741,7 +853,7 @@ protected:
         int h = knobAt(x, y);
         if (h < 0)
             for (int z = 0; z < kNumZones; ++z)
-                if (kZones[z].r.contains(x, y))
+                if (zoneRect(z).contains(x, y))
                 {
                     h = kHoverZoneBase + z;
                     break;
@@ -781,10 +893,10 @@ protected:
         const int k = knobAt(x, y);
         if (k < 0)
             return false;
-        const int p = kKnobs[k].param;
-        if (p == kParamNote)
+        const int p = knob(k).param;
+        if (stepped(p))
         {
-            // one note value per notch
+            // one note value or interval per notch
             if (d != 0.0f)
                 setOnce(p, clampValue(p, std::round(fValues[p]) + (d > 0.0f ? 1.0f : -1.0f)));
             return true;
@@ -879,6 +991,109 @@ private:
 
     float scaleFactor() const { return static_cast<float>(getWidth()) / kW; }
 
+    // ---- mode: simple or advanced (hidden parameter Advanced, saved with the project)
+
+    bool simple() const { return fValues[kParamAdvanced] < 0.5f; }
+
+    const Layout& L() const { return kLayouts[simple() ? 1 : 0]; }
+
+    // a knob of the advanced mode only
+    static bool advancedOnly(const int i)
+    {
+        switch (i)
+        {
+        case kKnobPredelay2: case kKnobNote2: case kKnobSplit: case kKnobBandwidth2: case kKnobTail2: case kKnobDamping2:
+        case kKnobSize2: case kKnobShimmer: case kKnobInterval: case kKnobDuck: case kKnobThreshold:
+        case kKnobAttack: case kKnobRelease: case kKnobFloor: case kKnobTrigger: case kKnobFade:
+        case kKnobWindow: case kKnobGateThreshold: case kKnobHold: case kKnobGateFade:
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    // a knob where the mode puts it (kKnobs: the advanced mode)
+    KnobDef knob(const int i) const
+    {
+        KnobDef d = kKnobs[i];
+        if (!simple())
+            return d;
+        static const float kToneX[4] = { 95.0f, 248.0f, 401.0f, 554.0f };
+        switch (i)
+        {
+        case kKnobPredelay: case kKnobNote:   // one plate: centred, SYNC and STEREO under it
+            d.label = "PRE-DELAY";
+            d.cx = 95.0f;
+            d.cy = 140.0f;
+            break;
+        case kKnobSmooth: d.cx = kLoopX[2]; d.cy = kLoopY[0]; break;
+        case kKnobLowCut: d.cx = kToneX[0]; d.cy = 326.0f; break;
+        case kKnobHighCut: d.cx = kToneX[1]; d.cy = 326.0f; break;
+        case kKnobWidth: d.cx = kToneX[2]; d.cy = 326.0f; break;
+        case kKnobMonoBass: d.cx = kToneX[3]; d.cy = 326.0f; break;
+        case kKnobDry: case kKnobWet: case kKnobOutput: d.cy -= 130.0f; break;   // MIX 130 higher
+        default: break;
+        }
+        return d;
+    }
+
+    // rect of a hover zone in the current mode
+    Rect zoneRect(const int z) const
+    {
+        const Layout& l = L();
+        switch (z)
+        {
+        case kZoneFreeze: return l.freeze;
+        case kZoneRt: return l.rt;
+        case kZonePlot: return l.plot;
+        case kZonePreset: return kPreset;
+        case kZoneBypass: return kBypass;
+        case kZoneTheme: return kTheme;
+        case kZoneAB: return kAB;
+        case kZoneCopy: return kCopy;
+        case kZoneIn:
+        case kZoneWet:
+        case kZoneOut:
+            return { l.meterX[z - kZoneIn] - 3, l.meterTop - 4, l.meterW + 6, l.meterBottom - l.meterTop + 28 };
+        case kZoneDuckMeter:
+            if (simple())
+                return kNone;
+            return { l.duckMeter.x - 36, l.duckMeter.y - 7, l.duckMeter.w + 76, 22 };
+        case kZoneClear: return l.clearBtn;
+        case kZoneClearState: return l.clearState;
+        case kZoneLink: return l.link;
+        case kZoneStereo: return l.stereo;
+        case kZoneSync: return l.sync;
+        case kZoneHistory: return l.histPlot;
+        case kZoneHistLength: return l.histLengthBox;
+        case kZoneRandom: return kRandom;
+        case kZoneDrift: return l.drift;
+        case kZoneGate: return l.gateBtn;
+        case kZoneGateState: return l.gateState;
+        case kZoneMode: return kMode;
+        default: return kNone;
+        }
+    }
+
+    // the window at the height of the mode, its width kept
+    void applyMode()
+    {
+        const float h = L().h;
+        const uint w = getWidth() > 0 ? getWidth() : static_cast<uint>(kW);
+        setGeometryConstraints(static_cast<uint>(kW), static_cast<uint>(h), true, true, false);
+        setSize(w, static_cast<uint>(std::lround(w * h / kW)));
+        fHover = -1;
+        repaint();
+    }
+
+    void setMode(const bool advanced)
+    {
+        if (advanced == !simple())
+            return;
+        setOnce(kParamAdvanced, advanced ? 1.0f : 0.0f);
+        applyMode();
+    }
+
     double sampleRate() const { return getSampleRate() > 0.0 ? getSampleRate() : 44100.0; }
 
     bool frozen() const { return fValues[kParamFreeze] > 0.5f; }
@@ -888,10 +1103,13 @@ private:
     static bool logarithmic(const int p)
     {
         return p == kParamLowCut || p == kParamHighCut || p == kParamModRate || p == kParamAttack || p == kParamRelease || p == kParamFade
-            || p == kParamWindow || p == kParamMonoBass;
+            || p == kParamWindow || p == kParamMonoBass || p == kParamHold || p == kParamGateFade;
     }
 
     static bool isFader(const int p) { return p == kParamWet || p == kParamDry || p == kParamOutput; }
+
+    // integer parameters: a knob in whole steps
+    static bool stepped(const int p) { return p == kParamNote || p == kParamNote2 || p == kParamInterval; }
 
     // position of the dry and wet faders: piecewise linear in dB (kLawDb, kLawPos)
     static float levelToNorm(const float db)
@@ -931,7 +1149,7 @@ private:
             return normToLevel(n);
         if (logarithmic(p))
             return r.min * std::pow(r.max / r.min, n);
-        if (p == kParamNote)
+        if (stepped(p))
             return std::round(r.min + n * (r.max - r.min));
         return r.min + n * (r.max - r.min);
     }
@@ -955,9 +1173,11 @@ private:
     // pre-delay: the knob in ms, or the note value when locked
     bool knobVisible(const int i) const
     {
-        if (i == kKnobPredelay)
+        if (simple() && advancedOnly(i))
+            return false;
+        if (i == kKnobPredelay || i == kKnobPredelay2)
             return !synced();
-        if (i == kKnobNote)
+        if (i == kKnobNote || i == kKnobNote2)
             return synced();
         return true;
     }
@@ -1103,15 +1323,24 @@ private:
             return;
         std::istringstream in(other + 6);
         in.imbue(std::locale::classic());
+        // a set saved by an older version has fewer values: the missing ones take their defaults
         float values[kPresetParamCount];
+        int count = 0;
         for (int i = 0; i < kPresetParamCount; ++i)
         {
             float v = 0.0f;
-            char comma = ',';
-            if (!(in >> v) || !std::isfinite(v) || (i + 1 < kPresetParamCount && !(in >> comma)) || comma != ',')
-                return;
+            if (!(in >> v) || !std::isfinite(v))
+                break;
             values[i] = clampValue(i, v);
+            count = i + 1;
+            char comma = ',';
+            if (!(in >> comma) || comma != ',')
+                break;
         }
+        if (count < kAbMinValues)
+            return;
+        for (int i = count; i < kPresetParamCount; ++i)
+            values[i] = defaultValue(i);
         fSlot = slot[5] - '0';
         Slot& s = fSlots[1 - fSlot];
         for (int i = 0; i < kPresetParamCount; ++i)
@@ -1145,13 +1374,15 @@ private:
         static const int kDrawn[] = { kParamBandwidth, kParamTail, kParamDamping, kParamSize, kParamModDepth,
                                       kParamModRate, kParamPredelay, kParamLowCut, kParamHighCut, kParamWidth,
                                       kParamMonoBass, kParamSplit, kParamBandwidth2, kParamTail2, kParamDamping2,
-                                      kParamSize2, kParamSmooth };
+                                      kParamSize2, kParamSmooth, kParamPredelay2 };
         float values[kPresetParamCount];
         for (int i = 0; i < kPresetParamCount; ++i)
             values[i] = fValues[i];
         std::uniform_real_distribution<float> draw(0.0f, 1.0f);
         for (const int p : kDrawn)
-            values[p] = clampValue(p, fromNorm(p, draw(fRandom)));
+            if (!simple() || (p != kParamSplit && p != kParamBandwidth2 && p != kParamTail2 && p != kParamDamping2
+                              && p != kParamSize2 && p != kParamPredelay2))
+                values[p] = clampValue(p, fromNorm(p, draw(fRandom)));
         loadValues(values);
         fPreset = -1;
         fPresetUser = false;
@@ -1160,6 +1391,8 @@ private:
 
     void applyPreset(const int index)
     {
+        if (TinplateMode::usesAdvanced(kTinplatePresets[index].values))
+            setMode(true);
         loadValues(kTinplatePresets[index].values);
         fPreset = index;
         fPresetUser = false;
@@ -1172,6 +1405,8 @@ private:
         float values[kPresetParamCount];
         if (!TinplateUserPresets::load(name, values))
             return;
+        if (TinplateMode::usesAdvanced(values))
+            setMode(true);
         loadValues(values);
         fPreset = -1;
         fPresetUser = true;
@@ -1232,7 +1467,7 @@ private:
 
     static float menuTop() { return kPreset.y + kPreset.h + 4.0f; }
 
-    float menuVisibleH() const { return std::fmin(fMenuContentH, kH - menuTop() - 8.0f); }
+    float menuVisibleH() const { return std::fmin(fMenuContentH, L().h - menuTop() - 8.0f); }
 
     Rect rowRect(const int i) const
     {
@@ -1400,7 +1635,7 @@ private:
             const float v = std::strtof(fEditText, &end);
             if (end != fEditText && std::isfinite(v))
             {
-                const int p = kKnobs[fEdit].param;
+                const int p = knob(fEdit).param;
                 setOnce(p, clampValue(p, v));
             }
         }
@@ -1414,14 +1649,14 @@ private:
         {
             if (!knobVisible(i))
                 continue;
-            const float dx = x - kKnobs[i].cx, dy = y - kKnobs[i].cy;
-            if (isFader(kKnobs[i].param))
+            const float dx = x - knob(i).cx, dy = y - knob(i).cy;
+            if (isFader(knob(i).param))
             {
-                if (std::fabs(dx) <= 16.0f && std::fabs(dy) <= kKnobs[i].r + 10.0f)
+                if (std::fabs(dx) <= 16.0f && std::fabs(dy) <= knob(i).r + 10.0f)
                     return i;
                 continue;
             }
-            const float r = kKnobs[i].r + 8.0f;
+            const float r = knob(i).r + 8.0f;
             if (dx * dx + dy * dy <= r * r)
                 return i;
         }
@@ -1441,7 +1676,8 @@ private:
                  || p == kParamThreshold
                  || p == kParamRelease || p == kParamFloor || p == kParamTrigger || p == kParamFade
                  || p == kParamWindow || p == kParamMonoBass || p == kParamSplit || p == kParamSize2
-                 || p == kParamSmooth)
+                 || p == kParamSmooth || p == kParamPredelay2 || p == kParamGateThreshold || p == kParamHold
+                 || p == kParamGateFade || p == kParamShimmer)
             fmt = "%.0f";
         std::snprintf(buf, size, fmt, v);
     }
@@ -1461,7 +1697,8 @@ private:
     // sends of the two plates (as the DSP: constant power, exactly 1 and 0 at the ends)
     void sends(float g[2]) const
     {
-        const float split = std::fmin(std::fmax(fValues[kParamSplit], 0.0f), 100.0f);
+        // simple mode: plate A alone, as the DSP
+        const float split = simple() ? 0.0f : std::fmin(std::fmax(fValues[kParamSplit], 0.0f), 100.0f);
         const double a = 0.5 * M_PI * 0.01 * split;
         g[0] = split <= 0.0f ? 1.0f : split >= 100.0f ? 0.0f : static_cast<float>(std::cos(a));
         g[1] = split <= 0.0f ? 0.0f : split >= 100.0f ? 1.0f : static_cast<float>(std::sin(a));
@@ -1546,6 +1783,7 @@ private:
             break;
         case kParamPredelay: std::snprintf(buf, size, "%.0f ms", v); break;
         case kParamNote:
+        case kParamNote2:
             std::snprintf(buf, size, detail ? "%s at the tempo of the host" : "%s  |  sync",
                           TinplateNote::kNames[TinplateNote::index(v)]);
             break;
@@ -1576,6 +1814,33 @@ private:
                 std::snprintf(buf, size, detail ? "0 %% (the original)" : "off");
             else
                 std::snprintf(buf, size, "%.0f %%", v);
+            break;
+        case kParamPredelay2: std::snprintf(buf, size, "%.0f ms", v); break;
+        case kParamShimmer:
+            if (v < 0.5f)
+                std::snprintf(buf, size, "off");
+            else
+                std::snprintf(buf, size, "%.0f %%", v);
+            break;
+        case kParamInterval:
+        {
+            static const char* const kIntervalNames[TinplateShimmer::kCount] = {
+                "octave down", "fourth", "fifth", "octave", "octave + fifth", "two octaves"
+            };
+            const int i = TinplateShimmer::index(v);
+            if (detail)
+                std::snprintf(buf, size, "%s semitones (%s)", TinplateShimmer::kNames[i], kIntervalNames[i]);
+            else
+                std::snprintf(buf, size, "%s st", TinplateShimmer::kNames[i]);
+            break;
+        }
+        case kParamGateThreshold: std::snprintf(buf, size, "%.0f dBFS", v); break;
+        case kParamHold:
+        case kParamGateFade:
+            if (v >= 999.5f)
+                std::snprintf(buf, size, "%.2f s", v * 0.001f);
+            else
+                std::snprintf(buf, size, v < 9.95f ? "%.1f ms" : "%.0f ms", v);
             break;
         case kParamModRate:  std::snprintf(buf, size, "%.2f Hz", v); break;
         case kParamOutput: std::snprintf(buf, size, "%+.1f dB", v); break;
@@ -1624,6 +1889,8 @@ private:
 
     void panel(const Rect& r)
     {
+        if (r.w <= 0.0f)
+            return;   // not in this mode
         beginPath();
         rect(r.x - 10, r.y - 10, r.w + 20, r.h + 24);
         roundedRect(r.x, r.y, r.w, r.h, 8);
@@ -1733,7 +2000,7 @@ private:
     int hoverOf(const Rect& r) const
     {
         for (int z = 0; z < kNumZones; ++z)
-            if (kZones[z].r.x == r.x && kZones[z].r.y == r.y)
+            if (zoneRect(z).x == r.x && zoneRect(z).y == r.y)
                 return kHoverZoneBase + z;
         return -2;
     }
@@ -1743,24 +2010,27 @@ private:
     void drawBackground()
     {
         beginPath();
-        rect(0, 0, kW, kH);
-        fillPaint(linearGradient(0, 0, 0, kH, fT->bg1, fT->bg0));
+        rect(0, 0, kW, L().h);
+        fillPaint(linearGradient(0, 0, 0, L().h, fT->bg1, fT->bg0));
         fill();
 
         beginPath();
-        rect(0, 0, kW, kH);
-        fillPaint(radialGradient(kW * 0.5f, kH + 80, 40, 560, fT->bgGlow, transparent(fT->bgGlow)));
+        rect(0, 0, kW, L().h);
+        fillPaint(radialGradient(kW * 0.5f, L().h + 80, 40, 560, fT->bgGlow, transparent(fT->bgGlow)));
         fill();
 
-        panel(kSecIn);
-        panel(kSecTank);
-        panel(kSecOut);
-        panel(kSecDuck);
-        panel(kSecClear);
-        panel(kHistory);
-        panel(kDecay);
-        flowArrow(kSecIn.x + kSecIn.w + 5, kSecIn.y + kSecIn.h * 0.5f);
-        flowArrow(kSecTank.x + kSecTank.w + 5, kSecTank.y + kSecTank.h * 0.5f);
+        panel(L().secIn);
+        panel(L().secTank);
+        panel(L().secLoop);
+        panel(L().secClear);
+        panel(L().secTone);
+        panel(L().secDuck);
+        panel(L().secGate);
+        panel(L().secMix);
+        panel(L().history);
+        panel(L().decay);
+        flowArrow(L().secIn.x + L().secIn.w + 5, L().secIn.y + L().secIn.h * 0.5f);
+        flowArrow(L().secTank.x + L().secTank.w + 5, L().secTank.y + L().secTank.h * 0.5f);
     }
 
     void drawHeader()
@@ -1786,7 +2056,7 @@ private:
         fontBlur(0);
         fillPaint(linearGradient(0, 14, 0, 44, fT->ledOn, fT->hot));
         text(26, 29, "TINPLATE", nullptr);
-        label(246, 31, 14, fT->dim, ALIGN_LEFT | ALIGN_MIDDLE, "REVERB", 5);
+        label(204, 31, 11, fT->dim, ALIGN_LEFT | ALIGN_MIDDLE, "REVERB", 3);
 
         // preset drop-down box
         beginPath();
@@ -1827,8 +2097,12 @@ private:
         // theme
         segmented(kTheme, kThemeNames, TinplatePrefs::kThemeCount, fTheme, 9);
 
+        // mode
+        static const char* const kModeNames[2] = { "SIMPLE", "ADVANCED" };
+        segmented(kMode, kModeNames, 2, simple() ? 0 : 1, 8.5f);
+
         // random: a one-shot button (no state)
-        button(kRandom, false, "RANDOM", 9);
+        button(kRandom, false, "RANDOM", 8);
 
         // bypass
         const bool bypassed = fValues[kParamBypass] > 0.5f;
@@ -1840,14 +2114,21 @@ private:
 
     void drawInputSection()
     {
-        sectionTitle(kSecIn, "1", "INPUT", "into the plates");
+        sectionTitle(L().secIn, "1", "INPUT", "");
+        // three knobs of the same size, one above the other: the pre-delays of the plates, the split
         drawKnob(synced() ? kKnobNote : kKnobPredelay);
-        button(kSync, synced(), "SYNC", 8.5f);
-        button(kStereoBtn, fValues[kParamStereoIn] > 0.5f, "STEREO", 8.5f);
-        divider(kSecIn.x + 12, kSecIn.x + kSecIn.w - 12, 300);
+        button(L().sync, synced(), "SYNC", 8.5f);
+        button(L().stereo, fValues[kParamStereoIn] > 0.5f, "STEREO", 8.5f);
+        if (simple())
+            return;
+        // pre-delay of plate B, dimmed when plate B gets no input
+        globalAlpha(plateInUse(1) ? 1.0f : 0.35f);
+        drawKnob(synced() ? kKnobNote2 : kKnobPredelay2);
+        globalAlpha(1.0f);
+        divider(L().secIn.x + 12, L().secIn.x + L().secIn.w - 12, 274);
         drawKnob(kKnobSplit);
         // the ends of the split: plate A, plate B
-        const KnobDef& k = kKnobs[kKnobSplit];
+        const KnobDef k = knob(kKnobSplit);
         const float e = k.r + 22.0f;
         plateBadge(k.cx + e * std::cos(kArcStart), k.cy + e * std::sin(kArcStart), 0, plateInUse(0));
         plateBadge(k.cx + e * std::cos(kArcStart + kArcSweep), k.cy + e * std::sin(kArcStart + kArcSweep), 1,
@@ -1870,14 +2151,18 @@ private:
     void drawTankSection()
     {
         const bool frozen = this->frozen();
-        sectionTitle(kSecTank, "2", "PLATE", "two tanks of the original");
-        // one row per plate: bandwidth, tail, damping, size; a plate without input is dimmed
+        sectionTitle(L().secTank, "2", simple() ? "PLATE" : "PLATES", simple() ? "the tank of the original"
+                                                                             : "two tanks of the original");
+        // one row per plate: bandwidth, tail, damping, size, then its decay time at 500 Hz; a plate
+        // without input is dimmed
         static const int kRows[2][4] = { { kKnobBandwidth, kKnobTail, kKnobDamping, kKnobSize },
                                          { kKnobBandwidth2, kKnobTail2, kKnobDamping2, kKnobSize2 } };
-        for (int row = 0; row < 2; ++row)
+        const float cx = L().rt.x + L().rt.w * 0.5f;
+        for (int row = 0; row < (simple() ? 1 : 2); ++row)
         {
             const bool used = plateInUse(row);
-            plateBadge(kSecTank.x + 16, kGridY[row], row, used);
+            if (!simple())
+                plateBadge(L().secTank.x + 16, kGridY[row], row, used);
             const float a = used ? 1.0f : 0.35f;
             for (int c = 0; c < 4; ++c)
             {
@@ -1885,45 +2170,57 @@ private:
                 globalAlpha(frozen && (c == 1 || c == 2) ? 0.35f * a : a);
                 drawKnob(kRows[row][c]);
             }
-            globalAlpha(1.0f);
-        }
-        divider(kSecTank.x + 12, kSecTank.x + kSecTank.w - 12, 318);
-        if (frozen)
-            globalAlpha(0.35f);   // the modulation stops while frozen
-        drawKnob(kKnobModDepth);
-        drawKnob(kKnobModRate);
-        globalAlpha(1.0f);
-        drawKnob(kKnobSmooth);
-
-        // decay times of the two plates at 500 Hz
-        const float cx = kRt.x + kRt.w * 0.5f;
-        label(cx, kRt.y + 10, 9, fT->dim, ALIGN_CENTER | ALIGN_MIDDLE, "RT60", 1.2f);
-        label(cx, kRt.y + 22, 9, fT->dim, ALIGN_CENTER | ALIGN_MIDDLE, "500 HZ", 1.2f);
-        for (int row = 0; row < 2; ++row)
-        {
-            const bool used = plateInUse(row);
-            const float y = kRt.y + 48 + 28 * row;
+            globalAlpha(used ? 1.0f : 0.4f);
             char b[32];
             if (frozen)
                 std::snprintf(b, sizeof(b), "infinite");
             else
                 std::snprintf(b, sizeof(b), "%.2f s", decaySeconds(500.0, row));
-            globalAlpha(used ? 1.0f : 0.4f);
-            plateBadge(kRt.x + 6, y, row, used);
-            label(kRt.x + kRt.w, y, 15, plateColor(row), ALIGN_RIGHT | ALIGN_MIDDLE, b, 1);
+            label(cx, kGridY[row] - 14, 8.5f, fT->dim, ALIGN_CENTER | ALIGN_MIDDLE, "RT60 500 HZ", 0.8f);
+            label(cx, kGridY[row] + 6, 15, plateColor(row), ALIGN_CENTER | ALIGN_MIDDLE, b, 1);
             globalAlpha(1.0f);
         }
+        if (!simple())
+            divider(L().secTank.x + 12, L().secTank.x + L().secTank.w - 12, 226);
     }
 
-    void drawOutputSection()
+    void drawLoopSection()
     {
-        sectionTitle(kSecOut, "3", "OUTPUT", "mix and level");
-        drawKnob(kKnobWidth);
+        const bool frozen = this->frozen();
+        sectionTitle(L().secLoop, "3", "LOOP", simple() ? "" : "both plates");
+        if (frozen)
+            globalAlpha(0.35f);   // the modulation stops while frozen
+        drawKnob(kKnobModDepth);
+        drawKnob(kKnobModRate);
+        button(L().drift, fValues[kParamModShape] > 0.5f, "DRIFT", 8.5f);
+        globalAlpha(1.0f);
+        if (!simple())
+            divider(L().secLoop.x + 12, L().secLoop.x + L().secLoop.w - 12, 214);
+        drawKnob(kKnobSmooth);
+        if (frozen)
+            globalAlpha(0.35f);   // no shimmer while frozen
+        drawKnob(kKnobShimmer);
+        if (fValues[kParamShimmer] < 0.5f)
+            globalAlpha(0.35f);
+        drawKnob(kKnobInterval);
+        globalAlpha(1.0f);
+        ledButton(L().freeze, frozen, "FREEZE");
+    }
+
+    void drawToneSection()
+    {
+        sectionTitle(L().secTone, simple() ? "4" : "5", "TONE & WIDTH", "of the reverb");
         drawKnob(kKnobLowCut);
         drawKnob(kKnobHighCut);
+        drawKnob(kKnobWidth);
         drawKnob(kKnobMonoBass);
-        // scale of the dry and reverb faders, between them and the knobs
-        const KnobDef& f = kKnobs[kKnobDry];
+    }
+
+    void drawMixSection()
+    {
+        sectionTitle(L().secMix, simple() ? "5" : "8", "MIX", "");
+        // scale of the dry and reverb faders, on the left of the dry one
+        const KnobDef& f = knob(kKnobDry);
         const float marks[] = { 6.0f, 0.0f, -12.0f, -24.0f, -40.0f, -60.0f };
         for (const float db : marks)
         {
@@ -1935,15 +2232,13 @@ private:
         drawKnob(kKnobWet);
         drawKnob(kKnobOutput);
         drawLink();
-        ledButton(kFreeze, frozen(), "FREEZE");
-        divider(kSecOut.x + 12, kSecOut.x + kSecOut.w - 12, 366);
         drawMeters();
     }
 
     void drawDuckSection()
     {
         const bool off = fValues[kParamDuck] < 0.05f;
-        sectionTitle(kSecDuck, "4", "DUCKING", "");
+        sectionTitle(L().secDuck, "6", "DUCKING", "");
         drawKnob(kKnobDuck);
         if (off)
             globalAlpha(0.35f);   // no effect while the depth is 0
@@ -1953,7 +2248,7 @@ private:
         globalAlpha(1.0f);
 
         // cut of the reverb, 0 .. 30 dB, growing from the left
-        const Rect& m = kDuckMeter;
+        const Rect& m = L().duckMeter;
         const float cy = m.y + m.h * 0.5f;
         label(m.x - 8, cy, 9.5f, fT->text, ALIGN_RIGHT | ALIGN_MIDDLE, "CUT", 1);
         beginPath();
@@ -1985,7 +2280,7 @@ private:
         label(m.x + m.w + 8, cy, 9.5f, fT->dim, ALIGN_LEFT | ALIGN_MIDDLE, b);
     }
 
-    // a switch with a LED (freeze, stereo input)
+    // a switch with a LED (freeze)
     void ledButton(const Rect& r, const bool on, const char* str)
     {
         button(r, on, nullptr);
@@ -1996,13 +2291,13 @@ private:
     void drawClearSection()
     {
         const bool on = fValues[kParamClear] > 0.5f;
-        sectionTitle(kSecClear, "5", "CLEAR", "");
-        button(kClearBtn, on, "CLEAR", 8.5f);
+        sectionTitle(L().secClear, "4", "CLEAR", "");
+        button(L().clearBtn, on, "CLEAR", 8.5f);
 
         const int state = static_cast<int>(fValues[kParamMeterClear] + 0.5f);
         const char* text = !on ? "off" : state == 2 ? "CLEARED" : state == 1 ? "ARMED" : "waiting";
         const Color c = !on ? fT->faint : state == 2 ? fT->hot : state == 1 ? fT->gold : fT->dim;
-        label(kClearState.x, kClearState.y + kClearState.h * 0.5f, 9.5f, c, ALIGN_LEFT | ALIGN_MIDDLE, text, 1.0f);
+        label(L().clearState.x, L().clearState.y + L().clearState.h * 0.5f, 9.5f, c, ALIGN_LEFT | ALIGN_MIDDLE, text, 1.0f);
 
         if (!on)
             globalAlpha(0.35f);   // no effect while clear is off
@@ -2013,11 +2308,28 @@ private:
         globalAlpha(1.0f);
     }
 
+    void drawGateSection()
+    {
+        const bool on = fValues[kParamGate] > 0.5f;
+        sectionTitle(L().secGate, "7", "GATE", "");
+        button(L().gateBtn, on, "GATE", 8.5f);
+        const float g = fValues[kParamMeterGate];
+        const char* text = !on ? "off" : g >= 0.999f ? "OPEN" : g <= 0.0f ? "CLOSED" : "closing";
+        const Color c = !on ? fT->faint : g >= 0.999f ? fT->hot : g <= 0.0f ? fT->gold : fT->dim;
+        label(L().gateState.x, L().gateState.y + L().gateState.h * 0.5f, 9.5f, c, ALIGN_LEFT | ALIGN_MIDDLE, text, 1.0f);
+        if (!on)
+            globalAlpha(0.35f);   // no effect while the gate is off
+        drawKnob(kKnobGateThreshold);
+        drawKnob(kKnobHold);
+        drawKnob(kKnobGateFade);
+        globalAlpha(1.0f);
+    }
+
     // chain between the dry and reverb faders: whole when linked, broken when not
     void drawLink()
     {
-        const float cx = kLink.x + kLink.w * 0.5f, cy = kLink.y + kLink.h * 0.5f;
-        const bool hover = fHover == hoverOf(kLink);
+        const float cx = L().link.x + L().link.w * 0.5f, cy = L().link.y + L().link.h * 0.5f;
+        const bool hover = fHover == hoverOf(L().link);
         strokeWidth(1.6f);
         strokeColor(linked() ? fT->gold : hover ? fT->text : fT->dim);
         beginPath();
@@ -2041,7 +2353,7 @@ private:
     // vertical fader: track, fill from the bottom to the cap, ticks, label and value below
     void drawFader(const int i)
     {
-        const KnobDef& k = kKnobs[i];
+        const KnobDef& k = knob(i);
         const int p = k.param;
         const bool active = i == fHover || i == fDrag || i == fEdit;
         const float n = toNorm(p, fValues[p]);
@@ -2126,7 +2438,9 @@ private:
 
     void drawKnob(const int i)
     {
-        const KnobDef& k = kKnobs[i];
+        if (simple() && advancedOnly(i))
+            return;
+        const KnobDef& k = knob(i);
         const int p = k.param;
         if (isFader(p))
         {
@@ -2136,7 +2450,7 @@ private:
         const bool active = i == fHover || i == fDrag || i == fEdit;
         const float n = toNorm(p, fValues[p]);
         const float a = kArcStart + n * kArcSweep;
-        const bool big = k.r > 40.0f;
+        const bool big = k.r >= 30.0f;
         const float track = k.r + (big ? 9.0f : 6.0f);
         const float tw = big ? 5.0f : 3.5f;
 
@@ -2195,9 +2509,11 @@ private:
 
         char buf[48];
         valueText(p, buf, sizeof(buf), false);
-        const float gap = big ? 26.0f : 17.0f;
-        label(k.cx, k.cy + k.r + gap, big ? 13 : 11, fT->text, ALIGN_CENTER | ALIGN_MIDDLE, k.label, big ? 3 : 1.5f);
-        const float vx = k.cx, vy = k.cy + k.r + gap + (big ? 17.0f : 15.0f);
+        const bool small = k.r <= 18.0f;
+        const float gap = big ? 24.0f : small ? 14.0f : 17.0f;
+        label(k.cx, k.cy + k.r + gap, big ? 12.5f : small ? 10 : 11, fT->text, ALIGN_CENTER | ALIGN_MIDDLE, k.label,
+              big ? 3 : small ? 1.0f : 1.5f);
+        const float vx = k.cx, vy = k.cy + k.r + gap + (big ? 16.0f : small ? 13.0f : 15.0f);
 
         if (i == fEdit)
         {
@@ -2219,64 +2535,50 @@ private:
         }
     }
 
+    // vertical peak meter, -60 .. +6 dBFS, its name under it
     void meterBar(const int row, const char* name, const float db)
     {
-        const float y = kMeterY[row] - kMeterH * 0.5f;
-        label(kMeterX - 8, kMeterY[row], 10.5f, fT->text, ALIGN_RIGHT | ALIGN_MIDDLE, name, 1);
+        const float x = L().meterX[row], h = L().meterBottom - L().meterTop;
         beginPath();
-        roundedRect(kMeterX, y, kMeterW, kMeterH, 2);
+        roundedRect(x, L().meterTop, L().meterW, h, 2);
         fillColor(fT->deepWell);
         fill();
         strokeWidth(1.0f);
         strokeColor(fT->meterEdge);
         stroke();
-
-        // -60 .. +6 dBFS
         const float f = std::fmin(std::fmax((db + 60.0f) / 66.0f, 0.0f), 1.0f);
         if (f > 0.002f)
         {
+            const float top = L().meterBottom - 1.5f - (h - 3.0f) * f;
             beginPath();
-            roundedRect(kMeterX + 1.5f, y + 1.5f, (kMeterW - 3.0f) * f, kMeterH - 3.0f, 1.5f);
-            fillPaint(linearGradient(kMeterX, 0, kMeterX + kMeterW, 0, fT->deep, row == 1 ? fT->hot : fT->gold));
+            roundedRect(x + 1.5f, top, L().meterW - 3.0f, L().meterBottom - 1.5f - top, 1.5f);
+            fillPaint(linearGradient(0, L().meterBottom, 0, L().meterTop, fT->deep, row == 1 ? fT->hot : fT->gold));
             fill();
         }
         // 0 dBFS tick
-        const float x0 = kMeterX + 1.5f + (kMeterW - 3.0f) * (60.0f / 66.0f);
+        const float y0 = L().meterBottom - 1.5f - (h - 3.0f) * (60.0f / 66.0f);
         beginPath();
-        moveTo(x0 + 0.5f, y - 2);
-        lineTo(x0 + 0.5f, y + kMeterH + 2);
+        moveTo(x - 2, y0 + 0.5f);
+        lineTo(x + L().meterW + 2, y0 + 0.5f);
         strokeColor(fT->gridZero);
         stroke();
-
-        char b[16];
-        std::snprintf(b, sizeof(b), db <= -59.9f ? "-inf" : "%.1f", db);
-        label(kMeterX + kMeterW + 8, kMeterY[row], 10.5f, fT->dim, ALIGN_LEFT | ALIGN_MIDDLE, b);
+        label(x + L().meterW * 0.5f, L().meterBottom + 19.0f, 7.5f, fT->text, ALIGN_CENTER | ALIGN_MIDDLE, name);
     }
 
     void drawMeters()
     {
         meterBar(0, "IN", fValues[kParamMeterIn]);
-        meterBar(1, "REVERB", fValues[kParamMeterWet]);
+        meterBar(1, "REV", fValues[kParamMeterWet]);
         meterBar(2, "OUT", fValues[kParamMeterOut]);
-        // dBFS scale under the bars
-        const float y = kMeterY[2] + kMeterH * 0.5f + 4.0f;
-        const float marks[] = { -60.0f, -48.0f, -36.0f, -24.0f, -12.0f, 0.0f };
-        beginPath();
+        // dBFS scale on the left of the bars
+        const float h = L().meterBottom - L().meterTop;
+        const float marks[] = { 0.0f, -12.0f, -24.0f, -36.0f, -48.0f, -60.0f };
         for (const float db : marks)
         {
-            const float x = kMeterX + 1.5f + (kMeterW - 3.0f) * ((db + 60.0f) / 66.0f);
-            moveTo(x + 0.5f, y);
-            lineTo(x + 0.5f, y + 3.0f);
-        }
-        strokeWidth(1.0f);
-        strokeColor(fT->grid);
-        stroke();
-        for (const float db : marks)
-        {
-            const float x = kMeterX + 1.5f + (kMeterW - 3.0f) * ((db + 60.0f) / 66.0f);
+            const float y = L().meterBottom - 1.5f - (h - 3.0f) * ((db + 60.0f) / 66.0f);
             char b[8];
             std::snprintf(b, sizeof(b), "%.0f", db);
-            label(x + 0.5f, y + 10.0f, 7.5f, fT->faint, ALIGN_CENTER | ALIGN_MIDDLE, b);
+            label(L().meterX[0] - 4.0f, y, 7, fT->faint, ALIGN_RIGHT | ALIGN_MIDDLE, b);
         }
     }
 
@@ -2309,7 +2611,7 @@ private:
 
     void drawDecayPlot()
     {
-        const Rect& r = kPlot;
+        const Rect& r = L().plot;
         const double sr = sampleRate();
         const double fmax = std::fmin(20000.0, 0.5 * sr);
         const auto fx = [&](const double hz) {
@@ -2317,33 +2619,38 @@ private:
         };
 
         // legend
-        label(kDecay.x + 12, kDecay.y + 16, 10, fT->text, ALIGN_LEFT | ALIGN_MIDDLE, "DECAY TIME", 1);
-        label(kDecay.x + 12, kDecay.y + 30, 10, fT->text, ALIGN_LEFT | ALIGN_MIDDLE, "AND TONE", 1);
+        label(L().decay.x + 12, L().decay.y + 16, 10, fT->text, ALIGN_LEFT | ALIGN_MIDDLE, "DECAY TIME", 1);
+        label(L().decay.x + 12, L().decay.y + 30, 10, fT->text, ALIGN_LEFT | ALIGN_MIDDLE, "AND TONE", 1);
         beginPath();
-        moveTo(kDecay.x + 12, kDecay.y + 56.5f);
-        lineTo(kDecay.x + 26, kDecay.y + 56.5f);
+        moveTo(L().decay.x + 12, L().decay.y + 56.5f);
+        lineTo(L().decay.x + 26, L().decay.y + 56.5f);
         lineCap(ROUND);
         strokeWidth(2.0f);
         strokeColor(fT->gold);
         stroke();
-        label(kDecay.x + 32, kDecay.y + 56, 9.5f, fT->dim, ALIGN_LEFT | ALIGN_MIDDLE, "RT60 A (s)", 0.3f);
-        beginPath();
-        moveTo(kDecay.x + 12, kDecay.y + 74.5f);
-        lineTo(kDecay.x + 26, kDecay.y + 74.5f);
-        strokeWidth(2.0f);
-        strokeColor(fT->plateB);
-        stroke();
-        label(kDecay.x + 32, kDecay.y + 74, 9.5f, fT->dim, ALIGN_LEFT | ALIGN_MIDDLE, "RT60 B (s)", 0.3f);
-        beginPath();
-        for (float xx = kDecay.x + 12; xx < kDecay.x + 26; xx += 5.0f)
+        label(L().decay.x + 32, L().decay.y + 56, 9.5f, fT->dim, ALIGN_LEFT | ALIGN_MIDDLE,
+              simple() ? "RT60 (s)" : "RT60 A (s)", 0.3f);
+        if (!simple())
         {
-            moveTo(xx, kDecay.y + 92.5f);
-            lineTo(xx + 2.5f, kDecay.y + 92.5f);
+            beginPath();
+            moveTo(L().decay.x + 12, L().decay.y + 74.5f);
+            lineTo(L().decay.x + 26, L().decay.y + 74.5f);
+            strokeWidth(2.0f);
+            strokeColor(fT->plateB);
+            stroke();
+            label(L().decay.x + 32, L().decay.y + 74, 9.5f, fT->dim, ALIGN_LEFT | ALIGN_MIDDLE, "RT60 B (s)", 0.3f);
+        }
+        const float yTone = L().decay.y + (simple() ? 74.0f : 92.0f);
+        beginPath();
+        for (float xx = L().decay.x + 12; xx < L().decay.x + 26; xx += 5.0f)
+        {
+            moveTo(xx, yTone + 0.5f);
+            lineTo(xx + 2.5f, yTone + 0.5f);
         }
         strokeWidth(1.6f);
         strokeColor(fT->tone);
         stroke();
-        label(kDecay.x + 32, kDecay.y + 92, 9.5f, fT->dim, ALIGN_LEFT | ALIGN_MIDDLE, "tone (dB)", 0.3f);
+        label(L().decay.x + 32, yTone, 9.5f, fT->dim, ALIGN_LEFT | ALIGN_MIDDLE, "tone (dB)", 0.3f);
 
         beginPath();
         rect(r.x, r.y, r.w, r.h);
@@ -2465,9 +2772,9 @@ private:
     }
 
     // a dashed horizontal line at a level, named at the left (ducking) or right (clear) end of the plot
-    void histLevel(const float y, const Color& c, const char* name, const bool left)
+    void histLevel(const float y, const Color& c, const char* name, const bool left, const float shift = 0.0f)
     {
-        const Rect& r = kHistPlot;
+        const Rect& r = L().histPlot;
         beginPath();
         for (float xx = r.x; xx < r.x + r.w; xx += 8.0f)
         {
@@ -2478,7 +2785,7 @@ private:
         strokeColor(c);
         stroke();
         if (left)
-            label(r.x + 4, y - 5, 7.5f, c, ALIGN_LEFT | ALIGN_MIDDLE, name, 0.5f);
+            label(r.x + 4 + shift, y - 5, 7.5f, c, ALIGN_LEFT | ALIGN_MIDDLE, name, 0.5f);
         else
             label(r.x + r.w - 4, y - 5, 7.5f, c, ALIGN_RIGHT | ALIGN_MIDDLE, name, 0.5f);
     }
@@ -2516,13 +2823,13 @@ private:
 
     void drawHistory()
     {
-        const Rect& r = kHistPlot;
-        sectionTitle({ kHistory.x, kHistory.y, 120, 24 }, "6", "HISTORY", "");
-        legendLine(kHistory.x + 12, kHistory.y + 38, fT->hot, "input", 0);
-        legendLine(kHistory.x + 12, kHistory.y + 52, fT->gold, "reverb", 0);
-        legendLine(kHistory.x + 12, kHistory.y + 66, fT->hot, "cut (dB)", 1);
-        legendLine(kHistory.x + 12, kHistory.y + 80, fT->gold, "clearing", 2);
-        segmented(kHistLengthBox, kHistLengthNames, kHistLengthCount, fHistLength, 8);
+        const Rect& r = L().histPlot;
+        sectionTitle({ L().history.x, L().history.y, 120, 24 }, "9", "HISTORY", "");
+        legendLine(L().history.x + 12, L().history.y + 38, fT->hot, "input", 0);
+        legendLine(L().history.x + 12, L().history.y + 52, fT->gold, "reverb", 0);
+        legendLine(L().history.x + 12, L().history.y + 66, fT->hot, "cut (dB)", 1);
+        legendLine(L().history.x + 12, L().history.y + 80, fT->gold, "clearing", 2);
+        segmented(L().histLengthBox, kHistLengthNames, kHistLengthCount, fHistLength, 8);
 
         beginPath();
         rect(r.x, r.y, r.w, r.h);
@@ -2586,6 +2893,9 @@ private:
         // levels in use
         if (fValues[kParamDuck] >= 0.05f)
             histLevel(dbY(fValues[kParamThreshold]), Color(fT->hot, fT->plot, 0.35f), "THRESHOLD", true);
+        if (fValues[kParamGate] > 0.5f)
+            histLevel(dbY(fValues[kParamGateThreshold]), Color(fT->text, fT->plot, 0.45f), "GATE", true,
+                      fValues[kParamDuck] >= 0.05f ? 70.0f : 0.0f);
         if (fValues[kParamClear] > 0.5f)
         {
             histLevel(dbY(fValues[kParamFloor]), Color(fT->gold, fT->plot, 0.35f), "FLOOR", false);
@@ -2807,7 +3117,7 @@ private:
         Rect anchor;
         if (hover < kHoverZoneBase)
         {
-            const KnobDef& d = kKnobs[hover];
+            const KnobDef& d = knob(hover);
             char v[80];
             valueText(d.param, v, sizeof(v), true);
             std::snprintf(title, sizeof(title), "%s  %s", d.label, v);
@@ -2820,10 +3130,20 @@ private:
         }
         else
         {
-            const Zone& z = kZones[hover - kHoverZoneBase];
-            std::snprintf(title, sizeof(title), "%s", z.title);
+            const int zone = hover - kHoverZoneBase;
+            const Zone& z = kZones[zone];
+            if (zone == kZoneIn || zone == kZoneWet || zone == kZoneOut)
+            {
+                const float db = fValues[zone == kZoneIn ? kParamMeterIn : zone == kZoneWet ? kParamMeterWet : kParamMeterOut];
+                if (db <= -59.9f)
+                    std::snprintf(title, sizeof(title), "%s  -inf", z.title);
+                else
+                    std::snprintf(title, sizeof(title), "%s  %.1f dBFS", z.title, db);
+            }
+            else
+                std::snprintf(title, sizeof(title), "%s", z.title);
             help = z.help;
-            anchor = z.r;
+            anchor = zoneRect(zone);
         }
 
         const float w = 290.0f, pad = 10.0f;
@@ -2838,7 +3158,7 @@ private:
         float x = anchor.x + anchor.w * 0.5f - w * 0.5f;
         x = std::fmin(std::fmax(x, 6.0f), kW - w - 6.0f);
         float y = anchor.y + anchor.h + 6.0f;
-        if (y + h > kH - 4.0f)
+        if (y + h > L().h - 4.0f)
             y = anchor.y - h - 6.0f;
 
         beginPath();
@@ -2911,6 +3231,12 @@ private:
 #endif
 #ifdef TINPLATE_UI_DEMO_SYNC
     bool fDemoSyncDone = false;
+#endif
+#ifdef TINPLATE_UI_DEMO_EXTRAS
+    bool fDemoExtrasDone = false;
+#endif
+#ifdef TINPLATE_UI_DEMO_SIMPLE
+    bool fDemoSimpleDone = false;
 #endif
 #ifdef TINPLATE_UI_DEMO_PRESET
     bool fDemoPresetDone = false;

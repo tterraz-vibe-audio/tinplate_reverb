@@ -90,3 +90,36 @@ demandera un nouveau numéro de version. Détails de l'existant : `LISEZMOI.md`.
     +46 % à Smooth > 0 (0,9 % d'un cœur à 44,1 kHz), rien à Smooth 0 (contournement exact).
   - Non fait : réglage à l'oreille de 0,5 et des longueurs ; Smooth dans des préréglages d'usine
     (tous à 0).
+
+## Série 3 (proposée le 2026-11-30, session 80, après la release `v1.4.0`)
+**Décision (2026-11-30)** : T, U, V, W, AA gardés ; S (durée des graves), X (saturation), Y (taille de
+la fenêtre mémorisée), Z (verrous du RANDOM) écartés. **T, U, V, W, AA faits, publiés en 1.5.0**
+(session 80, release GitHub `v1.5.0` ; détail `LISEZMOI.md`, Réglages et « Pour reprendre »). Règle tenue : chaque
+réglage au neutre = sortie 1.4.0 au bit près (test 1 inchangé), un test DSP par point.
+
+- **T. Gate** : **fait** (section 6 GATE ; seuil propre, décision de l'utilisateur) : porte de la
+  réverbération sur la crête de l'entrée, Hold puis fondu linéaire, plaques vidées une fois fermée
+  (sauf gel), réouverture en 2 ms ; état OPEN / closing / CLOSED, ligne GATE dans l'historique.
+  Test 24.
+- **U. Pré-retard de la plaque B** : **fait** ; d'abord ajouté à celui de A, puis **indépendant**
+  (demande de l'utilisateur) : même bouton que A (0-250 ms ou, avec SYNC, sa note), seconde lecture de
+  la ligne du pré-retard ; INPUT : trois boutons de même taille l'un sous l'autre. Test 22.
+- **V. Drift** : **fait** (bouton DRIFT sous Depth et Rate) : courbe aléatoire lissée à la place du
+  sinus, même profondeur et vitesse, fondu de 200 ms. Test 23.
+- **W. Shimmer** : **fait** (section 7 SHIMMER, intervalles -12, +5, +7, +12, +19, +24, décision de
+  l'utilisateur) : transposition **dans la boucle** de chaque plaque à puissance constante (stable
+  par construction : boucle triangulaire de diagonale cos × decay < 1), après l'essai écarté d'une
+  réinjection de la sortie transposée à l'entrée (auto-entretien dès Tail 0,85). Plus de shimmer :
+  queue plus courte (le contenu sort de la bande). Coût : +46 % à 50 %. Test 25.
+- **AA. Préréglages** : **faits** : Gated snare, Shimmer pad, Two-stage plate ; Smooth 50 % dans
+  Dark and long, Bright and wide, Ducked vocal, Piano (clear) ; réglés à la lecture, pas à l'oreille.
+- **Fenêtre** : une rangée GATE / SHIMMER ajoutée puis boutons réduits (900 × 926) : disposition jugée
+  incohérente par l'utilisateur ; refaite (disposition A, son choix) : rangée INPUT → PLATES → LOOP
+  (modulation, Drift, Smooth, Shimmer, Freeze), dessous CLEAR, TONE & WIDTH, DUCKING, GATE et une
+  colonne MIX (faders, vu-mètres verticaux) ; 900 × 888.
+- **Modes SIMPLE | ADVANCED** (demande de l'utilisateur, plutôt que des onglets ou des sections
+  repliables) : **faits** ; en simple, plaque B, Clear, ducking, gate et shimmer coupés dans le DSP
+  (réglages gardés) et cachés, fenêtre 900 × 510 ; mode enregistré avec le projet (paramètre caché,
+  défaut avancé) ; préréglage qui s'en sert : passage en avancé. Test 26.
+- Restent : écoute (dont le réglage à l'oreille des nouveaux préréglages et du shimmer), essai dans
+  un vrai hôte, version 1.5.0 avec manuels et captures à la release.
